@@ -1,0 +1,281 @@
+// The floating button: a small always-on-top panel on the bottom or top screen edge that opens the editor panel.
+import AppKit
+import ImageIO
+import os
+
+/// The floating button: a borderless, non-activating panel showing the logo on a light disc, on every Space and over
+/// full-screen apps. A press that moves less than `clickSlop` is a click (`onClick`); a longer one drags the button
+/// freely (`onDragStart` fires once), and on mouse-up it snaps to the nearer edge of the screen under the cursor
+/// (`EdgeSnap`) and saves the placement for that display (`Preferences`). It sits on the display it was last dropped
+/// on, or on the main display (bottom-right by default), and is re-placed when the screens change.
+///
+/// Static: the picture is rendered once into a bitmap held by one layer; no timer, no animation.
+@MainActor
+final class FloatingButton: NSObject {
+    static let size = CGSize(width: 44, height: 44)
+    /// Movement under this, in points, between press and release is a click.
+    static let clickSlop: CGFloat = 3
+
+    /// A click on the button. Task 3.3 wires the panel toggle here.
+    var onClick: (() -> Void)?
+    /// A drag starts (the press moved `clickSlop` or more). Task 3.3 hides the panel here.
+    var onDragStart: (() -> Void)?
+
+    /// The button's frame in screen coordinates.
+    var frame: CGRect { panel.frame }
+    /// The edge the button sits on (as last placed or snapped).
+    private(set) var edge: ButtonEdge = ButtonPlacement.defaultPlacement.edge
+    /// The visible frame of the screen the button sits on.
+    private(set) var visibleFrame: CGRect = .zero
+
+    private let panel: ButtonPanel
+    private var screenObserverAdded = false
+
+    override init() {
+        panel = ButtonPanel(
+            contentRect: CGRect(origin: .zero, size: Self.size),
+            styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        panel.isFloatingPanel = true
+        // After `isFloatingPanel`, which sets its own level.
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        // The shadow is part of the picture.
+        panel.hasShadow = false
+        panel.isMovable = false
+        panel.animationBehavior = .none
+        let view = ButtonView(frame: CGRect(origin: .zero, size: Self.size))
+        panel.contentView = view
+        super.init()
+        view.onClick = { [weak self] in self?.click() }
+        view.onDragStart = { [weak self] in self?.dragStarted() }
+        view.onDrag = { [weak self] origin in self?.drag(to: origin) }
+        view.onDrop = { [weak self] in self?.drop() }
+    }
+
+    /// Places the button on its display and starts following screen changes.
+    func show() {
+        if !screenObserverAdded {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(screensChanged),
+                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            screenObserverAdded = true
+        }
+        place()
+        panel.orderFrontRegardless()
+    }
+
+    /// Hides the button and stops following screen changes; `show()` brings it back.
+    func remove() {
+        if screenObserverAdded {
+            NotificationCenter.default.removeObserver(
+                self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            screenObserverAdded = false
+        }
+        panel.orderOut(nil)
+    }
+
+    // MARK: Placement
+
+    @objc private func screensChanged(_ notification: Notification) {
+        place()
+    }
+
+    /// Puts the button at its saved placement on its display: the display it was last dropped on while it is
+    /// connected, else the main display; the default placement where none is saved.
+    private func place() {
+        let screens = NSScreen.screens
+        guard let main = screens.first else { return }
+        let saved = Preferences.buttonDisplay
+        let screen = screens.first { $0.displayUUID == saved && saved != nil } ?? main
+        let placement = screen.displayUUID.flatMap(Preferences.buttonPlacement(forDisplay:))
+            ?? .defaultPlacement
+        apply(placement, on: screen)
+    }
+
+    private func apply(_ placement: ButtonPlacement, on screen: NSScreen) {
+        let visible = screen.visibleFrame
+        let frame = EdgeSnap.buttonFrame(for: placement, buttonSize: Self.size, in: visible)
+        panel.setFrame(frame, display: true)
+        edge = placement.edge
+        visibleFrame = visible
+        Log.panel.notice("""
+            button placed edge=\(placement.edge.rawValue, privacy: .public) \
+            frame=\(NSStringFromRect(frame), privacy: .public) \
+            visible=\(NSStringFromRect(visible), privacy: .public)
+            """)
+    }
+
+    // MARK: Click and drag
+
+    private func click() {
+        Log.panel.notice("button clicked")
+        onClick?()
+    }
+
+    private func dragStarted() {
+        Log.panel.notice("button drag started")
+        onDragStart?()
+    }
+
+    /// Follows the cursor, kept inside the visible frame of the screen under it.
+    private func drag(to origin: CGPoint) {
+        var frame = CGRect(origin: origin, size: Self.size)
+        if let visible = screenUnderCursor()?.visibleFrame {
+            frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
+            frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+        }
+        panel.setFrameOrigin(frame.origin)
+    }
+
+    /// Snaps to the nearer edge of the screen under the cursor and saves the placement for that display.
+    private func drop() {
+        guard let screen = screenUnderCursor() ?? NSScreen.screens.first else { return }
+        let placement = EdgeSnap.snap(droppedFrame: panel.frame, in: screen.visibleFrame)
+        if let uuid = screen.displayUUID {
+            Preferences.setButtonPlacement(placement, forDisplay: uuid)
+        }
+        apply(placement, on: screen)
+    }
+
+    /// The screen whose frame holds the cursor; the one holding the button's centre at the screens' outer edges.
+    private func screenUnderCursor() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        let center = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
+            ?? NSScreen.screens.first { $0.frame.contains(center) }
+    }
+}
+
+/// Never key or main: a press on the button leaves the keyboard focus where it is.
+private final class ButtonPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// The button's content: one static layer holding the pre-rendered picture, and the press tracking.
+private final class ButtonView: NSView {
+    var onClick: (() -> Void)?
+    var onDragStart: (() -> Void)?
+    /// The window origin the cursor asks for, in screen coordinates.
+    var onDrag: ((CGPoint) -> Void)?
+    var onDrop: (() -> Void)?
+
+    /// The cursor and the window origin at the press, in screen coordinates.
+    private var pressMouse: CGPoint?
+    private var pressOrigin: CGPoint = .zero
+    private var dragging = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
+        let picture = CALayer()
+        picture.frame = bounds
+        picture.contentsScale = scale
+        picture.contentsGravity = .resizeAspect
+        picture.contents = Self.renderPicture(size: frame.size, scale: scale)
+        layer?.addSublayer(picture)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("FlyPad")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// The app is rarely active: the first press must reach the button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        pressMouse = NSEvent.mouseLocation
+        pressOrigin = window?.frame.origin ?? .zero
+        dragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let pressMouse else { return }
+        let mouse = NSEvent.mouseLocation
+        let dx = mouse.x - pressMouse.x
+        let dy = mouse.y - pressMouse.y
+        if !dragging {
+            guard hypot(dx, dy) >= FloatingButton.clickSlop else { return }
+            dragging = true
+            onDragStart?()
+        }
+        onDrag?(CGPoint(x: pressOrigin.x + dx, y: pressOrigin.y + dy))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard pressMouse != nil else { return }
+        pressMouse = nil
+        if dragging {
+            dragging = false
+            onDrop?()
+        } else {
+            onClick?()
+        }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick?()
+        return true
+    }
+
+    /// The logo on a light disc with a soft shadow, rendered once at `scale`. The disc keeps the blue logo visible
+    /// over any wallpaper and gives the whole circle a hit area (fully transparent pixels let clicks through).
+    private static func renderPicture(size: CGSize, scale: CGFloat) -> CGImage? {
+        let width = Int(size.width * scale)
+        let height = Int(size.height * scale)
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        let bounds = CGRect(origin: .zero, size: size)
+        // Room for the shadow inside the window.
+        let disc = bounds.insetBy(dx: 4, dy: 4)
+
+        // Shadow offsets and blur are in device pixels, not affected by the scale.
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -1 * scale), blur: 3 * scale,
+                          color: CGColor(gray: 0, alpha: 0.35))
+        context.setFillColor(CGColor(gray: 1, alpha: 0.95))
+        context.fillEllipse(in: disc)
+        context.restoreGState()
+        context.setStrokeColor(CGColor(gray: 0, alpha: 0.1))
+        context.setLineWidth(0.5)
+        context.strokeEllipse(in: disc.insetBy(dx: 0.25, dy: 0.25))
+
+        let logoRect = disc.insetBy(dx: 6, dy: 6)
+        if let logo = loadLogo(maxPixelSize: Int(logoRect.width * scale)) {
+            context.interpolationQuality = .high
+            context.draw(logo, in: logoRect)
+        }
+        return context.makeImage()
+    }
+
+    /// The bundled colour logo, decoded straight to `maxPixelSize` (the file is far larger).
+    private static func loadLogo(maxPixelSize: Int) -> CGImage? {
+        guard let url = Bundle.main.url(forResource: "logo", withExtension: "png"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+}
+
+private extension NSScreen {
+    /// The display's UUID, stable across reboots and reconnections (the display ID is not).
+    var displayUUID: String? {
+        guard let number = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String?
+    }
+}

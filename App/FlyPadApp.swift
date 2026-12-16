@@ -21,22 +21,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Sparkle; stays off until `SUPublicEDKey` is set.
     private let updater = Updater()
     private var statusItem: StatusItemController?
+    private var floatingButton: FloatingButton?
+    private var panelController: PanelController?
+    #if DEBUG
+    private var debugHooks: DebugHooks?
+    #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        // Before the `launched` line, which checks wait for before sending commands. Commands run only once this
+        // method returns, so the panel is set by then.
+        let hooks = DebugHooks()
+        hooks.start()
+        debugHooks = hooks
+        #endif
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         Log.update.notice("launched version=\(version, privacy: .public)")
         Preferences.registerDefaults()
         // Before any window.
         AppearanceMode.current.apply()
         NSApp.mainMenu = makeMainMenu()
-        // First, so Sparkle sees the badge listener before its launch check.
-        statusItem = StatusItemController(updater: updater)
+        let button = FloatingButton()
+        let panel = PanelController(button: button)
+        button.onClick = { [weak panel] in panel?.toggle() }
+        button.onDragStart = { [weak panel] in panel?.hide() }
+        button.show()
+        floatingButton = button
+        panelController = panel
+        // Before `updater.start()`, so Sparkle sees the badge listener before its launch check.
+        statusItem = StatusItemController(updater: updater, onTogglePanel: { [weak panel] in panel?.toggle() })
+        #if DEBUG
+        hooks.panel = panel
+        hooks.readyWait = { [weak panel] _ in await panel?.editor.waitUntilReady() }
+        panel.showsWithoutKey = DebugOptions.showWithoutKey
+        Log.panel.notice("data dir=\(AppPaths.dataDirectory.path, privacy: .public)")
+        if DebugOptions.openPanelOnLaunch { panel.show() }
+        #endif
         updater.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        #if DEBUG
+        debugHooks?.stop()
+        debugHooks = nil
+        #endif
+        panelController?.hide()
+        panelController = nil
         statusItem?.remove()
         statusItem = nil
+        floatingButton?.remove()
+        floatingButton = nil
     }
 
     // MARK: Main menu

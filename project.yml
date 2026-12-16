@@ -4,6 +4,10 @@ options:
     macOS: "15.0"
   xcodeVersion: "27.0"
 packages:
+  KeyboardShortcuts:
+    url: https://github.com/sindresorhus/KeyboardShortcuts
+    # KeyboardShortcuts 3.1.0, pinned by commit (git ls-remote ... refs/tags/3.1.0^{}; annotated tag, peeled).
+    revision: 772133d9dbe800fdac0473226822994c5c162c58
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     # Sparkle 2.10.1, pinned by commit (git ls-remote ... refs/tags/2.10.1; lightweight tag, no ^{}).
@@ -32,6 +36,7 @@ targets:
       - path: assets/logo.png
         buildPhase: resources
     dependencies:
+      - package: KeyboardShortcuts
       - package: Sparkle
     settings:
       base:
@@ -55,4 +60,20 @@ targets:
         Release:
           ARCHS: "arm64 x86_64"
           ONLY_ACTIVE_ARCH: NO
-    scheme: {}
+    scheme:
+      testTargets:
+        - FlyPadTests
+  # Hostless: App/Core (pure Foundation/CoreGraphics files, no AppKit, WebKit or app state) is compiled in directly,
+  # so `xcodebuild test` never launches FlyPad. No TEST_HOST and no dependency on the app (XcodeGen would infer a host).
+  "FlyPadTests":
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/FlyPadTests
+      - path: App/Core
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "com.math2it.flypad.tests"
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Automatic

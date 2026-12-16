@@ -1,18 +1,21 @@
 import AppKit
 
-/// FlyPad's menu bar item: the template logo and a plain AppKit menu (Check for Updates…, Quit FlyPad). While an
-/// update waits (`Updater.availableUpdateVersion`), the logo has a download badge at its bottom-right corner and
-/// "Check for Updates…" reads "Update to FlyPad <version>…". `remove()` takes it out of the menu bar.
+/// FlyPad's menu bar item: the template logo and a plain AppKit menu (Show/Hide Panel, Check for Updates…, Quit
+/// FlyPad). While an update waits (`Updater.availableUpdateVersion`), the logo has a download badge at its
+/// bottom-right corner and "Check for Updates…" reads "Update to FlyPad <version>…". `remove()` takes it out of the
+/// menu bar.
 @MainActor
 final class StatusItemController: NSObject, NSMenuItemValidation {
     private let updater: Updater
+    private let onTogglePanel: () -> Void
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let logo: NSImage?
     private var appearanceObservation: NSKeyValueObservation?
     private lazy var updatesItem = item("Check for Updates…", #selector(checkForUpdates))
 
-    init(updater: Updater) {
+    init(updater: Updater, onTogglePanel: @escaping () -> Void) {
         self.updater = updater
+        self.onTogglePanel = onTogglePanel
         // Template silhouette of the app logo (StatusIcon.png + @2x), so it follows the menu bar's light/dark tint.
         let logo = NSImage(named: "StatusIcon")
         logo?.isTemplate = true
@@ -20,6 +23,8 @@ final class StatusItemController: NSObject, NSMenuItemValidation {
         self.logo = logo
         super.init()
         let menu = NSMenu()
+        menu.addItem(item("Show/Hide Panel", #selector(togglePanel)))
+        menu.addItem(.separator())
         menu.addItem(updatesItem)
         menu.addItem(.separator())
         menu.addItem(item("Quit FlyPad", #selector(quit), key: "q"))
@@ -98,6 +103,7 @@ final class StatusItemController: NSObject, NSMenuItemValidation {
         menuItem.action == #selector(checkForUpdates) ? updater.canCheck : true
     }
 
+    @objc private func togglePanel() { onTogglePanel() }
     @objc private func checkForUpdates() { updater.checkForUpdates() }
     @objc private func quit() { NSApp.terminate(nil) }
 }
