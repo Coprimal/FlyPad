@@ -135,52 +135,80 @@ print("wrote App/AppIcon.icns")
 
 // MARK: - Template status icon
 
-// Keep the note and the wings: pixels clearly brighter than the dark background AND coloured.
-// The colour test drops the squircle's grey rim highlight, which is bright but neutral.
+// The logo is a blue wing on a transparent background. The silhouette alone is a blob at 18 pt, so the
+// darker grooves between the feathers are cut out (widened to about 1.25 px at 36 px) to keep them readable.
 func ramp(_ v: Double, _ lo: Double, _ hi: Double) -> Double { min(max((v - lo) / (hi - lo), 0), 1) }
 
 var mask = [UInt8](repeating: 0, count: width * height)
-var isNote = [Bool](repeating: false, count: width * height)  // the orange note, vs the green/blue wings
+var opaque = [Bool](repeating: false, count: width * height)
+var green = [Double](repeating: 0, count: width * height)
 for y in 0..<height {
     for x in 0..<width {
         let c = rgba(x, y)
-        guard c.a > 0 else { continue }
-        // Un-premultiply to judge the colour itself.
-        let r = c.r / c.a, g = c.g / c.a, b = c.b / c.a
-        let hi = max(r, g, b), lo = min(r, g, b)
-        let brightness = ramp(hi, 0.28, 0.40)
-        let chroma = ramp(hi - lo, 0.10, 0.22)
         let i = y * width + x
-        mask[i] = UInt8((brightness * chroma * c.a * 255).rounded())
-        isNote[i] = mask[i] > 127 && r > g && r > b
+        // Faint specks around the art (alpha below 0.5) are dropped.
+        mask[i] = UInt8((ramp(c.a, 0.5, 0.9) * 255).rounded())
+        opaque[i] = c.a > 0.9
+        // Un-premultiplied green channel: high on the lit feathers, low in the shaded grooves.
+        green[i] = c.a > 0 ? c.g / c.a : 0
     }
 }
 
 guard let glyphBox = boundingBox(width: width, height: height, { x, y in mask[y * width + x] > 127 })
-else { fail("no note/wings pixels found in the logo") }
+else { fail("no wing pixels found in the logo") }
 print("status glyph box \(glyphBox)")
 
-// The note and the wings touch, so at 18 pt they merge into one blob. Cut a gap of about
-// 1.25 px (at 36 px) out of the wings around the note so the note stays readable.
-let gap = Int((glyphBox.width / 36 * 1.25).rounded())
-func nearNote(_ src: [Bool], step: Int, count: Int, lines: Int, lineStep: Int) -> [Bool] {
-    // Box dilation along one axis with a running count (radius `gap`).
+let gap = max(1, Int((max(glyphBox.width, glyphBox.height) / 36 * 1.25).rounded()))
+
+/// Box filter along one axis (radius `gap`): `any` dilates, otherwise erodes.
+func boxFilter(_ src: [Bool], any: Bool, step: Int, count: Int, lines: Int, lineStep: Int) -> [Bool] {
     var out = [Bool](repeating: false, count: src.count)
     for line in 0..<lines {
         let start = line * lineStep
-        var run = 0
-        for k in 0..<min(gap, count) where src[start + k * step] { run += 1 }
+        var run = 0  // pixels in the window that are true (dilate) or false (erode)
+        func hit(_ k: Int) -> Bool { any ? src[start + k * step] : !src[start + k * step] }
+        for k in 0..<min(gap, count) where hit(k) { run += 1 }
         for k in 0..<count {
-            if k + gap < count, src[start + (k + gap) * step] { run += 1 }
-            if k - gap - 1 >= 0, src[start + (k - gap - 1) * step] { run -= 1 }
-            out[start + k * step] = run > 0
+            if k + gap < count, hit(k + gap) { run += 1 }
+            if k - gap - 1 >= 0, hit(k - gap - 1) { run -= 1 }
+            // Pixels outside the image count as transparent when eroding.
+            let clipped = !any && (k - gap < 0 || k + gap >= count)
+            out[start + k * step] = any ? run > 0 : (run == 0 && !clipped)
         }
     }
     return out
 }
-let rowsDilated = nearNote(isNote, step: 1, count: width, lines: height, lineStep: width)
-let noteZone = nearNote(rowsDilated, step: width, count: height, lines: width, lineStep: 1)
-for i in 0..<(width * height) where noteZone[i] && !isNote[i] { mask[i] = 0 }
+func filter2D(_ src: [Bool], any: Bool) -> [Bool] {
+    let rows = boxFilter(src, any: any, step: 1, count: width, lines: height, lineStep: width)
+    return boxFilter(rows, any: any, step: width, count: height, lines: width, lineStep: 1)
+}
+/// Mean of `src` over a (2r+1) px square, by two running-sum passes.
+func boxBlur(_ src: [Double], radius r: Int) -> [Double] {
+    func pass(_ a: [Double], step: Int, count: Int, lines: Int, lineStep: Int) -> [Double] {
+        var out = [Double](repeating: 0, count: a.count)
+        for line in 0..<lines {
+            let start = line * lineStep
+            var sum = 0.0, n = 0
+            for k in 0..<min(r, count) { sum += a[start + k * step]; n += 1 }
+            for k in 0..<count {
+                if k + r < count { sum += a[start + (k + r) * step]; n += 1 }
+                if k - r - 1 >= 0 { sum -= a[start + (k - r - 1) * step]; n -= 1 }
+                out[start + k * step] = sum / Double(n)
+            }
+        }
+        return out
+    }
+    let rows = pass(src, step: 1, count: width, lines: height, lineStep: width)
+    return pass(rows, step: width, count: height, lines: width, lineStep: 1)
+}
+// A groove is a thin line clearly darker than the wing around it, well inside the wing (the shaded
+// outer edge is dark too, but stays).
+let interior = filter2D(filter2D(opaque, any: false), any: false)
+let localGreen = boxBlur(green, radius: gap)
+var groove = [Bool](repeating: false, count: width * height)
+for i in 0..<(width * height) { groove[i] = interior[i] && green[i] < localGreen[i] - 0.12 }
+let grooveZone = filter2D(groove, any: true)
+for i in 0..<(width * height) where grooveZone[i] { mask[i] = 0 }
 
 // Black with the mask as alpha (premultiplied: RGB stays 0).
 let maskCtx = makeContext(width, height)
