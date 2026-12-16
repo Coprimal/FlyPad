@@ -23,6 +23,11 @@ targets:
     sources:
       # App/AppIcon.icns and the menu bar template App/StatusIcon.png + StatusIcon@2x.png are copied as resources.
       - path: App
+        excludes: ["EditorWeb/**"]
+      # Committed web editor bundle (built from editor/), copied as a folder: Contents/Resources/EditorWeb.
+      - path: App/EditorWeb
+        type: folder
+        buildPhase: resources
       # About logo.
       - path: assets/logo.png
         buildPhase: resources

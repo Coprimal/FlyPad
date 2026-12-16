@@ -1,0 +1,284 @@
+/* FlyPad's look for the editor page, over the panel's Liquid Glass (App/GlassStyle.swift).
+ * Imported after Crepe's common theme files (src/main.ts), in place of a Crepe theme: the Crepe
+ * variables are set here on html (light by default, `html.dark` for dark; `window.flypad.setTheme`
+ * switches the class), so code tabs outside `.milkdown` use them too.
+ * The page itself is transparent so the glass shows; popups (menus, toolbar, tooltips, the language
+ * list) stay opaque. No url(): the page loads no fonts or images (CSP font-src 'self'). */
+
+:root {
+  color-scheme: light;
+
+  --flypad-font: -apple-system, BlinkMacSystemFont, system-ui, 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --flypad-font-code: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace;
+  /* Text on the glass: macOS label and secondary label. */
+  --flypad-text: rgba(0, 0, 0, 0.85);
+  --flypad-text-secondary: rgba(0, 0, 0, 0.55);
+  --flypad-accent: #007aff;
+  /* The tint of code blocks in Markdown and the line around them. */
+  --flypad-code-block: rgba(0, 0, 0, 0.045);
+  --flypad-code-block-border: rgba(0, 0, 0, 0.06);
+  /* Gutter line numbers and the gutter's edge in CodeMirror editors. */
+  --flypad-gutter-text: rgba(0, 0, 0, 0.35);
+  --flypad-gutter-border: rgba(0, 0, 0, 0.08);
+  --flypad-active-line: rgba(0, 0, 0, 0.035);
+
+  --crepe-color-background: transparent;
+  --crepe-color-on-background: var(--flypad-text);
+  /* Popups and handles: Palette.surface and Palette.inputSurface. */
+  --crepe-color-surface: #ffffff;
+  --crepe-color-surface-low: #ebebed;
+  --crepe-color-on-surface: var(--flypad-text);
+  --crepe-color-on-surface-variant: rgba(0, 0, 0, 0.7);
+  --crepe-color-outline: #8e8e93;
+  --crepe-color-primary: var(--flypad-accent);
+  /* The code block's header buttons (Copy, Wrap). */
+  --crepe-color-secondary: rgba(0, 0, 0, 0.07);
+  --crepe-color-on-secondary: var(--flypad-text);
+  --crepe-color-inverse: #2c2c2e;
+  --crepe-color-on-inverse: #f5f5f7;
+  --crepe-color-inline-code: #c41a16;
+  --crepe-color-error: #ff3b30;
+  /* Palette.hoverFill; text selection and selected items in the accent. */
+  --crepe-color-hover: rgba(0, 0, 0, 0.06);
+  --crepe-color-selected: rgba(0, 122, 255, 0.2);
+  --crepe-color-inline-area: rgba(0, 0, 0, 0.1);
+
+  --crepe-base-font-size: 14px;
+  --crepe-font-title: var(--flypad-font);
+  --crepe-font-default: var(--flypad-font);
+  --crepe-font-code: var(--flypad-font-code);
+
+  --crepe-shadow-1: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 4px 12px rgba(0, 0, 0, 0.12);
+  --crepe-shadow-2: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+html.dark {
+  color-scheme: dark;
+
+  --flypad-text: rgba(255, 255, 255, 0.88);
+  --flypad-text-secondary: rgba(255, 255, 255, 0.55);
+  --flypad-accent: #0a84ff;
+  --flypad-code-block: rgba(255, 255, 255, 0.06);
+  --flypad-code-block-border: rgba(255, 255, 255, 0.07);
+  --flypad-gutter-text: rgba(255, 255, 255, 0.35);
+  --flypad-gutter-border: rgba(255, 255, 255, 0.08);
+  --flypad-active-line: rgba(255, 255, 255, 0.04);
+
+  --crepe-color-surface: #2c2c2e;
+  --crepe-color-surface-low: #3a3a3c;
+  --crepe-color-on-surface-variant: rgba(255, 255, 255, 0.75);
+  --crepe-color-outline: #98989d;
+  --crepe-color-secondary: rgba(255, 255, 255, 0.1);
+  --crepe-color-inverse: #f5f5f7;
+  --crepe-color-on-inverse: #1c1c1e;
+  --crepe-color-inline-code: #ff8a80;
+  --crepe-color-error: #ff453a;
+  --crepe-color-hover: rgba(255, 255, 255, 0.1);
+  --crepe-color-selected: rgba(10, 132, 255, 0.35);
+  --crepe-color-inline-area: rgba(255, 255, 255, 0.14);
+
+  --crepe-shadow-1: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 4px 12px rgba(0, 0, 0, 0.4);
+  --crepe-shadow-2: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+/* ---------------------------------------------------------------------------
+ * Page and tab layout. Markdown tabs scroll the page (main.ts keeps window.scrollY per tab);
+ * code tabs and Source mode fill the viewport and scroll inside CodeMirror. */
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--flypad-text);
+  font-family: var(--flypad-font);
+  font-size: var(--crepe-base-font-size);
+  -webkit-font-smoothing: antialiased;
+}
+
+#editor,
+.flypad-tab {
+  min-height: 100vh;
+}
+
+/* `hidden` must win over any display set on a tab. */
+.flypad-tab[hidden] {
+  display: none !important;
+}
+
+.flypad-tab > .milkdown {
+  min-height: 100vh;
+}
+
+#editor .flypad-tab > .cm-editor {
+  height: 100vh;
+}
+
+/* ---------------------------------------------------------------------------
+ * Markdown (Crepe). */
+
+#editor .milkdown {
+  background: transparent;
+}
+
+/* Crepe's 60px 120px is for a full page; the left side keeps room for the block handle. */
+#editor .milkdown .ProseMirror {
+  padding: 20px 28px 48px 68px;
+  /* A click anywhere below the text still lands in the editor. */
+  min-height: 100vh;
+}
+
+#editor .milkdown .milkdown-block-handle .operation-item {
+  width: 24px;
+  height: 24px;
+  padding: 3px;
+}
+
+#editor .milkdown .milkdown-block-handle .operation-item svg {
+  width: 18px;
+  height: 18px;
+}
+
+#editor .milkdown .ProseMirror h1,
+#editor .milkdown .ProseMirror h2,
+#editor .milkdown .ProseMirror h3,
+#editor .milkdown .ProseMirror h4,
+#editor .milkdown .ProseMirror h5,
+#editor .milkdown .ProseMirror h6 {
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+#editor .milkdown .ProseMirror h1 {
+  font-size: 1.85em;
+  margin-top: 20px;
+}
+
+#editor .milkdown .ProseMirror h2 {
+  font-size: 1.5em;
+  margin-top: 18px;
+}
+
+#editor .milkdown .ProseMirror h3 {
+  font-size: 1.25em;
+  margin-top: 16px;
+}
+
+#editor .milkdown .ProseMirror h4 {
+  font-size: 1.1em;
+  margin-top: 14px;
+}
+
+#editor .milkdown .ProseMirror h5 {
+  font-size: 1em;
+  margin-top: 12px;
+}
+
+#editor .milkdown .ProseMirror h6 {
+  font-size: 0.9em;
+  margin-top: 12px;
+  color: var(--flypad-text-secondary);
+}
+
+#editor .milkdown .ProseMirror > :first-child {
+  margin-top: 0;
+}
+
+/* Code blocks: a subtle tint over the glass; the CodeMirror inside stays transparent (below). */
+#editor .milkdown .milkdown-code-block {
+  background: var(--flypad-code-block);
+  border: 0.5px solid var(--flypad-code-block-border);
+  border-radius: 8px;
+  padding: 6px 12px 10px;
+  margin: 8px 0;
+}
+
+#editor .milkdown .milkdown-code-block .milkdown-code-block-placeholder,
+#editor .cm-editor {
+  font-size: 13px;
+}
+
+/* The per-block Wrap button (src/block-wrap.ts), a direct child of the block: it sits in the
+ * header row right of Crepe's Copy button and looks like it (revealed on hover). The Copy group
+ * moves left by the button's width plus a gap. */
+#editor .milkdown .milkdown-code-block .tools .tools-button-group {
+  margin-right: 58px;
+}
+
+#editor .milkdown .milkdown-code-block > .flypad-wrap-button {
+  position: absolute;
+  /* Measured: the Copy button's top in the header row. */
+  top: 9px;
+  right: 12px;
+  z-index: 1;
+  width: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border-radius: 100px;
+  background: var(--crepe-color-secondary);
+  color: var(--crepe-color-on-surface-variant);
+  font-family: var(--crepe-font-default);
+  font-size: calc(var(--crepe-base-font-size) * 0.75);
+  font-weight: 600;
+  line-height: 16px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s ease-in-out;
+}
+
+#editor .milkdown .milkdown-code-block:hover > .flypad-wrap-button,
+#editor .milkdown .milkdown-code-block > .flypad-wrap-button:focus-visible {
+  opacity: 1;
+}
+
+#editor .milkdown .milkdown-code-block > .flypad-wrap-button:hover {
+  background: var(--crepe-color-hover);
+}
+
+#editor .milkdown .milkdown-code-block > .flypad-wrap-button[aria-pressed='true'] {
+  color: var(--flypad-accent);
+  background: color-mix(in srgb, var(--flypad-accent), transparent 82%);
+}
+
+/* ---------------------------------------------------------------------------
+ * CodeMirror (code tabs, Source mode and Markdown code blocks). Its own themes (the light base
+ * theme, Crepe's surface theme, One Dark) paint solid backgrounds: transparent over the glass. */
+
+#editor .cm-editor,
+#editor .cm-editor .cm-gutters {
+  background-color: transparent;
+}
+
+#editor .cm-editor .cm-scroller {
+  font-family: var(--flypad-font-code);
+  line-height: 1.5;
+}
+
+#editor .cm-editor .cm-gutters {
+  color: var(--flypad-gutter-text);
+  border-right: none;
+}
+
+#editor .flypad-tab > .cm-editor .cm-gutters {
+  border-right: 0.5px solid var(--flypad-gutter-border);
+  padding-left: 6px;
+}
+
+#editor .flypad-tab > .cm-editor .cm-content {
+  padding: 8px 0;
+}
+
+#editor .cm-editor .cm-activeLine {
+  background-color: var(--flypad-active-line);
+}
+
+#editor .cm-editor .cm-activeLineGutter {
+  background-color: transparent;
+  color: var(--flypad-text);
+}
+
+#editor .cm-editor.cm-focused {
+  outline: none;
+}
