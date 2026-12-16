@@ -1,0 +1,6 @@
+# Generated web bundle: skip diffs in reviews
+App/EditorWeb/editor.js -diff linguist-generated
+App/EditorWeb/editor.css -diff linguist-generated
+App/EditorWeb/editor-licenses.txt -diff linguist-generated
+editor/package-lock.json -diff
+App/AppIcon.icns binary

@@ -1,0 +1,53 @@
+name: "FlyPad"
+options:
+  deploymentTarget:
+    macOS: "15.0"
+  xcodeVersion: "27.0"
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    # Sparkle 2.10.1, pinned by commit (git ls-remote ... refs/tags/2.10.1; lightweight tag, no ^{}).
+    revision: ab7d71291238df6e0492143b120c9b696a35f603
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    # Ad-hoc default; the app target overrides it with Developer ID.
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: "86H6CNLN4C"
+targets:
+  "FlyPad":
+    type: application
+    platform: macOS
+    sources:
+      # App/AppIcon.icns and the menu bar template App/StatusIcon.png + StatusIcon@2x.png are copied as resources.
+      - path: App
+      # About logo.
+      - path: assets/logo.png
+        buildPhase: resources
+    dependencies:
+      - package: Sparkle
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "com.math2it.flypad"
+        GENERATE_INFOPLIST_FILE: YES
+        # Holds CFBundleIconFile: Xcode does not honour INFOPLIST_KEY_CFBundleIconFile (checked in the built Info.plist).
+        INFOPLIST_FILE: App/Info.plist
+        INFOPLIST_KEY_LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
+        INFOPLIST_KEY_CFBundleDisplayName: "FlyPad"
+        MARKETING_VERSION: 0.1.0
+        CURRENT_PROJECT_VERSION: 1
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: NO
+        INFOPLIST_KEY_LSUIElement: YES
+        # Debug is Developer ID-signed so Files and Folders grants survive rebuilds (an ad-hoc signature changes
+        # every build).
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Developer ID Application"
+      configs:
+        # Universal release build (Apple silicon and Intel).
+        Release:
+          ARCHS: "arm64 x86_64"
+          ONLY_ACTIVE_ARCH: NO
+    scheme: {}
