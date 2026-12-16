@@ -1,7 +1,7 @@
 import Foundation
 
 /// The app's settings: UserDefaults keys and typed reads. A missing value reads as the default.
-/// (`AppearanceMode.storageKey` holds the appearance.)
+/// (`AppearanceMode.storageKey`, `AppearanceMode`, holds the theme; KeyboardShortcuts stores the hotkey itself.)
 enum Preferences {
     /// System key: the delay before a tooltip shows, in milliseconds.
     static let initialToolTipDelayKey = "NSInitialToolTipDelay"
@@ -65,10 +65,50 @@ enum Preferences {
         UserDefaults.standard.string(forKey: defaultMarkdownModeKey).flatMap(Document.Mode.init(rawValue:)) ?? .wysiwyg
     }
 
+    /// Whether the floating button shows; on by default (registered in `registerDefaults`).
+    static let showFloatingButtonKey = "showFloatingButton"
+    /// Wrap for all Source-mode and code tabs; the toolbar toggle writes it too. On by default (registered in
+    /// `registerDefaults`).
+    static let wordWrapKey = "wordWrap"
+
+    static var showFloatingButton: Bool { UserDefaults.standard.bool(forKey: showFloatingButtonKey) }
+    static var wordWrap: Bool { UserDefaults.standard.bool(forKey: wordWrapKey) }
+
     /// Defaults that apply until the user changes them; registered once at launch, never written.
     static func registerDefaults() {
-        // Fast tooltips for the whole app: 0.25 s instead of 1.5 s.
-        UserDefaults.standard.register(defaults: [initialToolTipDelayKey: 250])
+        UserDefaults.standard.register(defaults: [
+            // Fast tooltips for the whole app: 0.25 s instead of 1.5 s.
+            initialToolTipDelayKey: 250,
+            showFloatingButtonKey: true,
+            wordWrapKey: true,
+        ])
+    }
+}
+
+/// Calls `onChange` on the main thread when one of `keys` changes in the standard defaults: from this app (Settings'
+/// `@AppStorage`) or another process (`defaults write`), through KVO, so nothing polls. It may also fire when a value is
+/// written unchanged; handlers compare. Stops at `deinit`.
+final class DefaultsObserver: NSObject {
+    private let keys: [String]
+    private let onChange: @MainActor @Sendable (String) -> Void
+
+    init(keys: [String], onChange: @escaping @MainActor @Sendable (String) -> Void) {
+        self.keys = keys
+        self.onChange = onChange
+        super.init()
+        for key in keys { UserDefaults.standard.addObserver(self, forKeyPath: key, options: [], context: nil) }
+    }
+
+    deinit {
+        for key in keys { UserDefaults.standard.removeObserver(self, forKeyPath: key) }
+    }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?,
+                               change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        guard let keyPath else { return }
+        let onChange = onChange
+        // A change from another process may be reported off the main thread.
+        Task { @MainActor in onChange(keyPath) }
     }
 }
 

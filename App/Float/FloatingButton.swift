@@ -56,7 +56,7 @@ final class FloatingButton: NSObject {
         view.onDrop = { [weak self] in self?.drop() }
     }
 
-    /// Places the button on its display and starts following screen changes.
+    /// Places the button on its display and starts following screen changes. It is on screen unless `isHidden`.
     func show() {
         if !screenObserverAdded {
             NotificationCenter.default.addObserver(
@@ -65,7 +65,26 @@ final class FloatingButton: NSObject {
             screenObserverAdded = true
         }
         place()
-        panel.orderFrontRegardless()
+        applyVisibility()
+    }
+
+    /// The `showFloatingButton` setting, turned off. A hidden button is still placed and follows screen changes, so
+    /// the panel (hotkey, status menu) opens where the button would be.
+    var isHidden = false {
+        didSet {
+            guard isHidden != oldValue, screenObserverAdded else { return }
+            applyVisibility()
+        }
+    }
+
+    private func applyVisibility() {
+        if isHidden {
+            panel.orderOut(nil)
+            Log.panel.notice("button hidden")
+        } else {
+            panel.orderFrontRegardless()
+            Log.panel.notice("button shown")
+        }
     }
 
     /// Hides the button and stops following screen changes; `show()` brings it back.

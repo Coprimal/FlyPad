@@ -36,6 +36,28 @@ final class Updater: NSObject {
         if controller.updater.automaticallyChecksForUpdates { controller.updater.checkForUpdatesInBackground() }
     }
 
+    /// Sparkle's own setting (`SUEnableAutomaticChecks`, on in Info.plist). Its settings exist before the updater
+    /// starts, so with no `SUPublicEDKey` the choice is still read and saved, and applies once updates are on.
+    /// Tracked by hand: a computed property is not observed otherwise.
+    var automaticallyChecksForUpdates: Bool {
+        get {
+            access(keyPath: \.automaticallyChecksForUpdates)
+            return controller.updater.automaticallyChecksForUpdates
+        }
+        set {
+            withMutation(keyPath: \.automaticallyChecksForUpdates) {
+                controller.updater.automaticallyChecksForUpdates = newValue
+            }
+        }
+    }
+
+    #if DEBUG
+    /// Shows or clears an update without a feed, through the same setter Sparkle's callbacks use.
+    func debugSetAvailableUpdate(_ version: String?) {
+        setAvailableUpdateVersion(version)
+    }
+    #endif
+
     /// Sparkle's check, with its window in front: FlyPad is an LSUIElement app.
     func checkForUpdates() {
         NSApp.activate(ignoringOtherApps: true)

@@ -1,5 +1,6 @@
 // The panel's content: the tab bar and a toolbar (mode, Wrap, Pin) over the editor, and the model behind them.
 import AppKit
+import KeyboardShortcuts
 import os
 import SwiftUI
 
@@ -20,7 +21,8 @@ final class PanelEditorModel {
     }
 
     let store = TabStore(sessionStore: SessionStore(base: AppPaths.dataDirectory))
-    private(set) var wrap = true
+    /// Wrap for all tabs: the "Wrap long lines" setting (`Preferences.wordWrap`), which the toolbar toggle also writes.
+    private(set) var wrap = Preferences.wordWrap
     /// The active tab's editor shows its content; the placeholder card shows until then.
     private(set) var isContentReady = false
     /// Between `panelWillShow` and `panelDidHide`: the placeholder card (and its 150 ms spinner delay) starts at a
@@ -41,6 +43,9 @@ final class PanelEditorModel {
     @ObservationIgnored private var tail: Task<Void, Never>?
     /// The tab shortcuts while the panel is shown.
     @ObservationIgnored private var keyMonitor: Any?
+
+    /// The Settings tab is active: the web view stays in the hierarchy, hidden, and Settings shows in its place.
+    var isSettingsActive: Bool { store.activeDocument?.kind == .settings }
 
     /// WYSIWYG or Source for a Markdown tab; nil for a code tab or a tab without an editor.
     var activeMode: EditorMode? {
@@ -107,6 +112,13 @@ final class PanelEditorModel {
         activeTabChanged()
     }
 
+    /// Shows the Settings tab: the open one, else a new one.
+    func openSettings() {
+        let previous = store.activeId
+        store.openSettings()
+        if store.activeId != previous { activeTabChanged() }
+    }
+
     /// Dropped files (and Debug's `open`), in order: each gets its tab (or its open tab), the last one is shown. The
     /// tab and its placeholder show at once; the file is read off the main thread.
     func open(_ urls: [URL]) {
@@ -132,15 +144,20 @@ final class PanelEditorModel {
     }
 
     /// Removes the tab at once, then takes its unsent edit (`flush`), so it is written before the store trashes or
-    /// deletes an untitled tab's file, and closes its editor.
+    /// deletes an untitled tab's file, and closes its editor. The Settings tab has no editor: it is just removed.
     func close(_ id: UUID) {
         let previous = store.activeId
+        let isSettings = store.document(id)?.kind == .settings
         store.close(id)
-        let tabId = id.uuidString
-        enqueue { [self] in
-            for edit in await host.flush(tabId) { store.apply(edit) }
+        if isSettings {
             store.finishClose(id)
-            await host.close(tabId)
+        } else {
+            let tabId = id.uuidString
+            enqueue { [self] in
+                for edit in await host.flush(tabId) { store.apply(edit) }
+                store.finishClose(id)
+                await host.close(tabId)
+            }
         }
         if store.activeId != previous { activeTabChanged() }
     }
@@ -169,13 +186,26 @@ final class PanelEditorModel {
     }
 
     /// Wrap applies to Source mode and code tabs (WYSIWYG code blocks have their own toggle). True when it toggled.
+    /// Saved as the "Wrap long lines" setting; its change notice then finds it already applied.
     @discardableResult
     func toggleWrap() -> Bool {
-        guard activeMode != .wysiwyg else { return false }
-        wrap.toggle()
-        let wrap = wrap
-        Task { await host.setWrap(wrap) }
+        guard activeMode != .wysiwyg, !isSettingsActive else { return false }
+        applyWrap(!wrap)
+        UserDefaults.standard.set(wrap, forKey: Preferences.wordWrapKey)
         return true
+    }
+
+    /// The "Wrap long lines" setting changed (Settings, `defaults write`, or the toolbar's own write).
+    func wrapPreferenceChanged() {
+        let value = Preferences.wordWrap
+        guard value != wrap else { return }
+        applyWrap(value)
+    }
+
+    private func applyWrap(_ value: Bool) {
+        wrap = value
+        Log.panel.notice("wrap \(value ? "on" : "off", privacy: .public)")
+        Task { await host.setWrap(value) }
     }
 
     // MARK: External changes
@@ -245,6 +275,7 @@ final class PanelEditorModel {
             pendingTab = nil
             return
         }
+        if document.kind == .settings { return showSettings(document.id) }
         guard store.editorKind(document) != nil else { return finishWithoutEditor(document.id) }
         pendingTab = document.id
         syncEditor()
@@ -332,6 +363,19 @@ final class PanelEditorModel {
         }
     }
 
+    /// The Settings tab: local SwiftUI, shown in this frame, so nothing to wait for. The hidden web view gives up the
+    /// keyboard, so typing never edits the previous tab unseen; switching back focuses it again on `ready`.
+    private func showSettings(_ id: UUID) {
+        Log.tabs.notice("tab ready tabId=\(id.uuidString, privacy: .public) kind=settings")
+        isContentReady = false
+        focusOnReady = false
+        if let window = host.container.window, let responder = window.firstResponder as? NSView,
+           responder.isDescendant(of: host.container) {
+            window.makeFirstResponder(nil)
+        }
+        endWait()
+    }
+
     /// A tab that never gets an editor: nothing to wait for; the card shows `unavailableMessage`.
     private func finishWithoutEditor(_ id: UUID) {
         Log.tabs.notice("tab shown tabId=\(id.uuidString, privacy: .public) editor=none")
@@ -371,7 +415,8 @@ final class PanelEditorModel {
     }
 
     private func handle(_ key: TabKey) -> Bool {
-        guard let window = host.container.window, window.isKeyWindow, key.windowNumber == window.windowNumber else {
+        guard let window = host.container.window, window.isKeyWindow, key.windowNumber == window.windowNumber,
+              !Self.isRecordingShortcut(window) else {
             return false
         }
         if key.keyCode == 48 {
@@ -392,6 +437,14 @@ final class PanelEditorModel {
             select(number: number)
         }
         return true
+    }
+
+    /// The Settings tab's hotkey recorder has the keyboard (it records while it is first responder, through its field
+    /// editor): every key goes to it, shortcuts included.
+    private static func isRecordingShortcut(_ window: NSWindow) -> Bool {
+        let responder = window.firstResponder
+        return responder is KeyboardShortcuts.RecorderCocoa
+            || (responder as? NSText)?.delegate is KeyboardShortcuts.RecorderCocoa
     }
 }
 
@@ -415,6 +468,7 @@ private struct TabKey: Sendable {
 /// (transparent) web view; a new card per tab, so its spinner delay restarts at each switch.
 struct PanelRootView: View {
     let model: PanelEditorModel
+    let updater: Updater
     @AppStorage(Preferences.panelPinnedKey) private var pinned = false
 
     var body: some View {
@@ -426,9 +480,13 @@ struct PanelRootView: View {
                 .padding(.horizontal, 10)
                 .padding(.bottom, 6)
             ZStack {
+                // Kept in the hierarchy while Settings shows, so switching back is instant.
                 EditorContainer(host: model.host)
                     .opacity(model.isContentReady ? 1 : 0)
-                if model.isPanelShown && !model.isContentReady {
+                    .allowsHitTesting(!model.isSettingsActive)
+                if model.isSettingsActive {
+                    SettingsTabView(updater: updater)
+                } else if model.isPanelShown && !model.isContentReady {
                     let activeId = model.store.activeId
                     // `onAppear` inside the identity, so a switch between two waiting tabs stamps it again.
                     PlaceholderCard(message: model.unavailableMessage)
@@ -449,11 +507,25 @@ struct PanelRootView: View {
                             title: { Text($0 == .wysiwyg ? "WYSIWYG" : "Source") }, compact: true)
             }
             Spacer(minLength: 0)
+            // While an update waits: the same `availableUpdateVersion` as the menu bar badge, so both show together.
+            if let version = updater.availableUpdateVersion {
+                Button(action: updater.checkForUpdates) {
+                    Label {
+                        Text("Update")
+                    } icon: {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .foregroundStyle(Color(nsColor: .systemGreen))
+                    }
+                    .font(.callout)
+                }
+                .buttonStyle(RaisedButtonStyle(height: 24, horizontalPadding: 10))
+                .help("Install FlyPad \(version)")
+            }
             ToolbarToggle(systemImage: "arrow.turn.down.left", help: "Wrap (⌥Z)", isOn: model.wrap,
                           shortcut: KeyboardShortcut("z", modifiers: .option)) {
                 model.toggleWrap()
             }
-            .disabled(model.activeMode == .wysiwyg)
+            .disabled(model.activeMode == .wysiwyg || model.isSettingsActive)
             ToolbarToggle(systemImage: pinned ? "pin.fill" : "pin", help: "Pin", isOn: pinned, shortcut: nil) {
                 pinned.toggle()
             }

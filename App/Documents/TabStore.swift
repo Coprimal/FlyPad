@@ -12,6 +12,7 @@ import os
 @Observable
 final class TabStore {
     static let saveDelay: TimeInterval = 0.3
+    static let settingsTitle = "Settings"
 
     private(set) var tabs: [Document] = []
     private(set) var activeId: UUID?
@@ -92,10 +93,10 @@ final class TabStore {
 
     // MARK: Changes
 
-    /// A new untitled Markdown tab at the end, made active.
+    /// A new untitled Markdown tab at the end, made active, in the default Markdown mode (Settings).
     @discardableResult
     func newTab() -> UUID {
-        let document = Document(kind: .scratch, mode: .wysiwyg)
+        let document = Document(kind: .scratch, mode: Preferences.defaultMarkdownMode)
         insertUntitled(document, text: "")
         activeId = document.id
         scheduleSave()
@@ -130,6 +131,22 @@ final class TabStore {
         watchFiles()
         scheduleSave()
         return id
+    }
+
+    /// The Settings tab, made active: the open one (at most one), else a new one at the end.
+    @discardableResult
+    func openSettings() -> UUID {
+        if let existing = tabs.first(where: { $0.kind == .settings }) {
+            Log.tabs.notice("activate tabId=\(existing.id.uuidString, privacy: .public) kind=settings")
+            select(existing.id)
+            return existing.id
+        }
+        let document = Document(kind: .settings, title: Self.settingsTitle)
+        tabs.append(document)
+        activeId = document.id
+        Log.tabs.notice("open kind=settings tabId=\(document.id.uuidString, privacy: .public)")
+        scheduleSave()
+        return document.id
     }
 
     func select(_ id: UUID) {
@@ -302,6 +319,11 @@ final class TabStore {
             }
             if document.kind == .file, let path = document.path {
                 document.title = URL(filePath: path).lastPathComponent
+            }
+            if document.kind == .settings {
+                // At most one Settings tab.
+                guard !tabs.contains(where: { $0.kind == .settings }) else { continue }
+                document.title = Self.settingsTitle
             }
             tabs.append(document)
         }

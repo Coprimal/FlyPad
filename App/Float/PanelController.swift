@@ -32,13 +32,13 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// Where the current outside press started, in screen coordinates.
     private var outsidePress: CGPoint?
 
-    init(button: FloatingButton) {
+    init(button: FloatingButton, updater: Updater) {
         self.button = button
         super.init()
         panel.delegate = self
         panel.onEscape = { [weak self] in self?.handleEscape() }
         editor.onEscape = { [weak self] in self?.handleEscape() }
-        panel.setContent(PanelRootView(model: editor))
+        panel.setContent(PanelRootView(model: editor, updater: updater))
         panel.onResetSize = { [weak self] in self?.resetSize() }
         panel.liveResizeFrame = { [weak self] proposed in
             guard let self else { return proposed }
@@ -69,6 +69,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         addMouseMonitor()
         Log.panel.notice("panel shown frame=\(NSStringFromRect(frame), privacy: .public)")
+    }
+
+    /// The Settings tab, in the panel (status menu "Settings…", Debug's `settings`): activated before the panel
+    /// shows, so it is the tab the show waits for.
+    func showSettings() {
+        editor.openSettings()
+        if !panel.isVisible { show() }
     }
 
     /// Orders the panel out and drops the mouse monitor. Does nothing while it is hidden.
@@ -138,7 +145,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard let press = outsidePress else { return }
         outsidePress = nil
         guard hypot(location.x - press.x, location.y - press.y) < Self.clickSlop, !isPinned,
-              !panel.frame.contains(location), !button.frame.contains(location) else { return }
+              !panel.frame.contains(location), button.isHidden || !button.frame.contains(location) else { return }
         hide()
     }
 }

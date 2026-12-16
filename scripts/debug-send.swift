@@ -6,8 +6,8 @@
 //   debug-send [--wait] --batch <file>                         (one command per line, run in order)
 //
 // Commands: show, hide, toggle, wait <ms>, quit, newTab, selectTab <i>, closeTab <i>, insert <text>,
-// mode <wysiwyg|source>, open <absolute path> (spaces allowed). Later tasks: settings (5.2), fakeUpdate <version>,
-// clearUpdate (5.3).
+// mode <wysiwyg|source>, open <absolute path> (spaces allowed), settings (opens or activates the Settings tab),
+// fakeUpdate <version> (shows an available update: menu bar badge, panel Update button), clearUpdate.
 //
 // Without --wait it exits 0 once posted. With --wait it waits for `com.math2it.flypad.debug.done` of its batch
 // (timeout 10 s per command, at least 30 s): exit 0 when done, 3 when a command timed out in the app, 2 when no done

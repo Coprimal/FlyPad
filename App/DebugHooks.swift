@@ -20,7 +20,7 @@ enum DebugOptions {
         let seconds = UserDefaults.standard.double(forKey: "FlyPadIdleReleaseSeconds")
         return seconds > 0 ? seconds : nil
     }
-    /// `-FlyPadNoHotkey YES`: do not register the global hotkey (Task 5.2).
+    /// `-FlyPadNoHotkey YES`: do not register the global hotkey (Task 5.1).
     static var noHotkey: Bool { UserDefaults.standard.bool(forKey: "FlyPadNoHotkey") }
 }
 
@@ -30,7 +30,9 @@ enum DebugOptions {
 /// `selectTab <i>` and `open <path>` (the rest of the line, spaces kept; opened as a drop of that file) wait for the
 /// target tab's `ready` through `readyWait`, up to 5 s (`debug timeout <name>`); a tab with no editor is done at once.
 /// `closeTab <i>`, `insert <text>` (a real user edit in the active tab) and `mode <wysiwyg|source>` act on the tabs at
-/// once. After a batch, `com.math2it.flypad.debug.done` is posted with `batch` and `timeouts`.
+/// once. `settings` opens (or activates) the Settings tab and shows the panel, with no wait. `fakeUpdate <version>`
+/// and `clearUpdate` set and clear `Updater.availableUpdateVersion` (menu bar badge, panel Update button). After a batch,
+/// `com.math2it.flypad.debug.done` is posted with `batch` and `timeouts`.
 @MainActor
 final class DebugHooks: NSObject {
     static let commandName = Notification.Name("com.math2it.flypad.debug")
@@ -39,6 +41,8 @@ final class DebugHooks: NSObject {
 
     /// Owned by the app delegate; set once it exists (commands run after launch finishes).
     weak var panel: PanelController?
+    /// `fakeUpdate` and `clearUpdate`; owned by the app delegate.
+    weak var updater: Updater?
     /// Waits until the target tab of `command` is ready: the bridge's `ready` for it, or at once when `activate` found
     /// its editor live (`tab ready … live`), when nothing waits, or when nil (no editor host). Set by the app delegate
     /// to `PanelEditorModel.waitUntilReady`. It must return when its task is cancelled (the 5 s timeout cancels it).
@@ -140,8 +144,18 @@ final class DebugHooks: NSObject {
                 editor.open([URL(filePath: argument)])
                 let ready = await awaitReady(name)
                 if !ready { timeouts += 1 }
+            case "settings":
+                // No editor, so nothing to wait for. Shown before the panel opens: one `tab ready`.
+                panel?.showSettings()
+            case "fakeUpdate":
+                guard !argument.isEmpty else {
+                    Log.panel.notice("debug error fakeUpdate no version")
+                    break
+                }
+                updater?.debugSetAvailableUpdate(argument)
+            case "clearUpdate":
+                updater?.debugSetAvailableUpdate(nil)
             default:
-                // 5.2: settings; 5.3: fakeUpdate, clearUpdate.
                 Log.panel.notice("debug unsupported \(name, privacy: .public)")
             }
             // The command word only: an argument may be user text (`insert`).

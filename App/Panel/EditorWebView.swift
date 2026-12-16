@@ -125,6 +125,8 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Tabs opened in the page, least recently used first.
     private var liveTabs: [String] = []
     private var idleRelease: DispatchWorkItem?
+    /// The theme last sent to the page (`setTheme`); a page load always sends it again.
+    private var pageTheme: EditorTheme?
     /// Bumped by every schedule and cancel, so a release that awaited its flush across a show stops.
     private var releaseGeneration = 0
 
@@ -266,11 +268,15 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func setWrap(_ on: Bool) async {
-        _ = try? await call("setWrap", "await flypad.setWrap(on)", ["on": on])
+        do { try await call("setWrap", "await flypad.setWrap(on)", ["on": on]) } catch { return }
+        Log.bridge.notice("setWrap \(on ? "on" : "off", privacy: .public)")
     }
 
     func setTheme(_ theme: EditorTheme) async {
-        _ = try? await call("setTheme", "await flypad.setTheme(theme)", ["theme": theme.rawValue])
+        pageTheme = theme
+        // The body returns nothing (nil): only a throw means it failed.
+        do { try await call("setTheme", "await flypad.setTheme(theme)", ["theme": theme.rawValue]) } catch { return }
+        Log.bridge.notice("setTheme \(theme.rawValue, privacy: .public)")
     }
 
     /// The unsent edits of one tab, or of every live tab; they count as sent.
@@ -328,6 +334,9 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func appearanceChanged() {
         guard isPageLoaded else { return }
         let theme = theme
+        // AppKit can report one change twice, the first time with the old appearance: send only a new theme.
+        guard theme != pageTheme else { return }
+        pageTheme = theme
         Task { await setTheme(theme) }
     }
 

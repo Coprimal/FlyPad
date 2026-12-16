@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var statusItem: StatusItemController?
     private var floatingButton: FloatingButton?
     private var panelController: PanelController?
+    /// The settings that act at once: theme, the floating button and wrap.
+    private var preferencesObserver: DefaultsObserver?
     #if DEBUG
     private var debugHooks: DebugHooks?
     #endif
@@ -46,17 +48,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         AppearanceMode.current.apply()
         NSApp.mainMenu = makeMainMenu()
         let button = FloatingButton()
-        let panel = PanelController(button: button)
+        let panel = PanelController(button: button, updater: updater)
         button.onClick = { [weak panel] in panel?.toggle() }
         button.onDragStart = { [weak panel] in panel?.hide() }
+        button.isHidden = !Preferences.showFloatingButton
         button.show()
         floatingButton = button
         panelController = panel
+        preferencesObserver = DefaultsObserver(
+            keys: [AppearanceMode.storageKey, Preferences.showFloatingButtonKey, Preferences.wordWrapKey]
+        ) {
+            [weak self] key in self?.preferenceChanged(key)
+        }
         // Before `updater.start()`, so Sparkle sees the badge listener before its launch check.
         statusItem = StatusItemController(updater: updater, onTogglePanel: { [weak panel] in panel?.toggle() },
-                                          onNewTab: { [weak self] in self?.newTab() })
+                                          onNewTab: { [weak self] in self?.newTab() },
+                                          onShowSettings: { [weak panel] in panel?.showSettings() })
+        Hotkeys.register { [weak panel] in panel?.toggle() }
         #if DEBUG
         hooks.panel = panel
+        hooks.updater = updater
         hooks.readyWait = { [weak panel] _ in await panel?.editor.waitUntilReady() }
         panel.showsWithoutKey = DebugOptions.showWithoutKey
         Log.panel.notice("data dir=\(AppPaths.dataDirectory.path, privacy: .public)")
@@ -90,6 +101,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.reply(toApplicationShouldTerminate: true)
     }
 
+    /// Theme: the app's appearance, which the editor page follows (`setTheme`). Wrap: every tab, at once. The default
+    /// Markdown mode needs nothing here: new tabs read it when they open.
+    private func preferenceChanged(_ key: String) {
+        switch key {
+        case AppearanceMode.storageKey:
+            AppearanceMode.current.apply()
+        case Preferences.showFloatingButtonKey:
+            floatingButton?.isHidden = !Preferences.showFloatingButton
+        case Preferences.wordWrapKey:
+            panelController?.editor.wrapPreferenceChanged()
+        default:
+            break
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         #if DEBUG
         debugHooks?.stop()
@@ -97,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         #endif
         // A change inside the 0.3 s save delay would be lost otherwise.
         panelController?.editor.store.saveNow()
+        preferencesObserver = nil
         panelController?.hide()
         panelController = nil
         statusItem?.remove()
