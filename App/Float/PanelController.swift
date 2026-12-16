@@ -38,8 +38,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.delegate = self
         panel.onEscape = { [weak self] in self?.handleEscape() }
         editor.onEscape = { [weak self] in self?.handleEscape() }
-        panel.setContent(PanelRootView(model: editor, updater: updater))
-        panel.onResetSize = { [weak self] in self?.resetSize() }
+        let resetSize: () -> Void = { [weak self] in self?.resetSize() }
+        panel.setContent(PanelRootView(model: editor, updater: updater, onResetSize: resetSize))
+        panel.onResetSize = resetSize
         panel.liveResizeFrame = { [weak self] proposed in
             guard let self else { return proposed }
             return EdgeSnap.liveResizedPanelFrame(proposed, button: self.button.frame, edge: self.button.edge,
@@ -89,6 +90,9 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// Esc (on the panel, or the editor's `escape` message): closes the panel, pinned or not.
     func handleEscape() {
+        #if DEBUG
+        Log.panel.notice("panel escape")
+        #endif
         hide()
     }
 
@@ -144,6 +148,10 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         guard let press = outsidePress else { return }
         outsidePress = nil
+        #if DEBUG
+        // Tells a click in another app apart from a scripted `hide` (measure.sh's soak).
+        Log.panel.notice("panel outside click pinned=\(self.isPinned, privacy: .public)")
+        #endif
         guard hypot(location.x - press.x, location.y - press.y) < Self.clickSlop, !isPinned,
               !panel.frame.contains(location), button.isHidden || !button.frame.contains(location) else { return }
         hide()

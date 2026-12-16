@@ -21,6 +21,9 @@
   --flypad-gutter-text: rgba(0, 0, 0, 0.35);
   --flypad-gutter-border: rgba(0, 0, 0, 0.08);
   --flypad-active-line: rgba(0, 0, 0, 0.035);
+  /* Hover of the code block's header chips (language, Copy, Wrap): Palette.pressedFill, a step
+   * above their resting --crepe-color-secondary. */
+  --flypad-chip-hover: rgba(0, 0, 0, 0.12);
 
   --crepe-color-background: transparent;
   --crepe-color-on-background: var(--flypad-text);
@@ -63,6 +66,7 @@ html.dark {
   --flypad-gutter-text: rgba(255, 255, 255, 0.35);
   --flypad-gutter-border: rgba(255, 255, 255, 0.08);
   --flypad-active-line: rgba(255, 255, 255, 0.04);
+  --flypad-chip-hover: rgba(255, 255, 255, 0.2);
 
   --crepe-color-surface: #2c2c2e;
   --crepe-color-surface-low: #3a3a3c;
@@ -233,8 +237,17 @@ body {
   opacity: 1;
 }
 
+/* The language chip takes the Copy and Wrap chips' fill: Crepe's surface-low (Palette.inputSurface)
+ * nearly matches the light block tint, so the chip vanished in light mode. */
+#editor .milkdown .milkdown-code-block .tools .language-button {
+  background: var(--crepe-color-secondary);
+}
+
+/* One hover for the three header chips (Crepe's hover fill equals or undercuts their resting fill). */
+#editor .milkdown .milkdown-code-block .tools .language-button:hover,
+#editor .milkdown .milkdown-code-block .tools .tools-button-group button:hover,
 #editor .milkdown .milkdown-code-block > .flypad-wrap-button:hover {
-  background: var(--crepe-color-hover);
+  background: var(--flypad-chip-hover);
 }
 
 #editor .milkdown .milkdown-code-block > .flypad-wrap-button[aria-pressed='true'] {
@@ -279,6 +292,33 @@ body {
   color: var(--flypad-text);
 }
 
+/* Markdown code blocks mark their active line only while they have the caret: otherwise every
+ * block showed its first line highlighted. */
+#editor .milkdown .cm-editor:not(.cm-focused) .cm-activeLine {
+  background-color: transparent;
+}
+
+#editor .milkdown .cm-editor:not(.cm-focused) .cm-activeLineGutter {
+  color: inherit;
+}
+
 #editor .cm-editor.cm-focused {
   outline: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * Reduce Motion: nothing slides, turns or scales; the opacity fades stay. Crepe slides its block
+ * handle and drop cursor between blocks (`transition: all`), turns the language chevron and scales
+ * the search panel's check mark in. */
+
+@media (prefers-reduced-motion: reduce) {
+  #editor .milkdown .milkdown-block-handle,
+  #editor .milkdown .crepe-drop-cursor {
+    transition-property: opacity;
+  }
+
+  #editor .milkdown .milkdown-code-block .tools .language-button .expand-icon,
+  #editor .milkdown .milkdown-code-block .cm-panel > label input[type='checkbox']::before {
+    transition: none;
+  }
 }

@@ -2,9 +2,14 @@
 import SwiftUI
 
 /// The tabs in order, scrolling sideways when they do not fit; the active one stays in view. A click selects a tab at
-/// once (the editor area switches to its placeholder in the same frame).
+/// once (the editor area switches to its placeholder in the same frame). A double-click on the empty space past the
+/// last tab calls `onResetSize`.
 struct TabBarView: View {
     let model: PanelEditorModel
+    let onResetSize: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The scroll view's width: the tabs' row is at least as wide, so the scroll view's empty space belongs to it.
+    @State private var viewportWidth: CGFloat = 0
 
     var body: some View {
         HStack(spacing: 4) {
@@ -20,14 +25,32 @@ struct TabBarView: View {
                                 .id(document.id)
                         }
                     }
+                    // Each tab at its own width (as the scroll view proposes), then the row padded to the viewport.
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: viewportWidth, alignment: .leading)
+                    // The scroll view takes the clicks on its empty space, so a target behind it would never get them.
+                    .background { ResetSizeTarget(action: onResetSize) }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
                 .onChange(of: model.store.activeId) { _, id in
                     guard let id else { return }
-                    withAnimation(Motion.standard) { proxy.scrollTo(id) }
+                    withAnimation(reduceMotion ? nil : Motion.standard) { proxy.scrollTo(id) }
                 }
             }
             ToolbarToggle(systemImage: "plus", help: "New Tab (⌘T)", isOn: false, shortcut: nil) { model.newTab() }
         }
+    }
+}
+
+/// Empty tab-row space: a double-click on it resets the panel size. Put it behind the tabs (`background`), so a click
+/// on a tab or a button never reaches it; there is no single-click action to wait for.
+struct ResetSizeTarget: View {
+    let action: () -> Void
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2, perform: action)
     }
 }
 
@@ -85,7 +108,7 @@ private struct TabItem: View {
             .padding(.trailing, 4)
         }
         .background {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            Capsule()
                 .fill(isActive ? Palette.selectedFill : hovered ? Palette.hoverFill : .clear)
         }
         .animation(Motion.hover, value: hovered)

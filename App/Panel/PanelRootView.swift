@@ -463,19 +463,27 @@ private struct TabKey: Sendable {
     }
 }
 
-/// The tab bar and the toolbar (WYSIWYG/Source, Wrap, Pin) over the editor. Inside the safe area, below the panel's top
-/// strip, whose double-click resets the size. Until the active tab is ready a placeholder card covers the
-/// (transparent) web view; a new card per tab, so its spinner delay restarts at each switch.
+/// The tab bar and the toolbar (WYSIWYG/Source, Wrap, Pin) over the editor. The tab row starts 8 pt under the panel's
+/// top edge, over the hidden title bar (the top safe area is ignored); a double-click on its empty space (not on a tab
+/// or the New Tab button) resets the size. Until the active tab is ready a placeholder card covers the (transparent)
+/// web view; a new card per tab, so its spinner delay restarts at each switch.
 struct PanelRootView: View {
+    /// The tab row's inset from the panel's top and side edges. A double-click there never reaches the row:
+    /// `EditorPanel.sendEvent` takes it, so AppKit cannot take it for one on the resize border.
+    static let tabRowInsets = EdgeInsets(top: 8, leading: 10, bottom: 6, trailing: 10)
+
     let model: PanelEditorModel
     let updater: Updater
+    let onResetSize: () -> Void
     @AppStorage(Preferences.panelPinnedKey) private var pinned = false
 
     var body: some View {
         VStack(spacing: 0) {
-            TabBarView(model: model)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 6)
+            TabBarView(model: model, onResetSize: onResetSize)
+                .padding(Self.tabRowInsets)
+                // The row's insets. Behind the row, never a gesture on it: that one would take a double-click on a
+                // tab from the tab's button.
+                .background { ResetSizeTarget(action: onResetSize) }
             toolbar
                 .padding(.horizontal, 10)
                 .padding(.bottom, 6)
@@ -496,6 +504,8 @@ struct PanelRootView: View {
                 }
             }
         }
+        // Up to the panel's top edge: the hidden title bar would leave an empty band over the tabs.
+        .ignoresSafeArea(.container, edges: .top)
     }
 
     private var toolbar: some View {
@@ -586,7 +596,7 @@ struct ToolbarToggle: View {
                 .font(.body)
                 .frame(width: 30, height: 24)
                 .background {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    Capsule()
                         .fill(isOn ? Palette.selectedFill : hovered ? Palette.hoverFill : .clear)
                 }
                 .contentShape(Rectangle())

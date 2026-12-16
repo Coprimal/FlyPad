@@ -6,13 +6,14 @@ import WebKit
 /// A titled, resizable, non-activating panel with its title and traffic lights hidden: it takes the keyboard without
 /// activating FlyPad, floats over other apps (also full-screen ones) and opens on the active Space. It never moves
 /// on its own (`isMovable = false`): `PanelController` places it at the button. During a live resize every frame
-/// AppKit proposes goes through `liveResizeFrame`, which keeps the button-side edge anchored.
+/// AppKit proposes goes through `liveResizeFrame`, which keeps the button-side edge anchored. The content runs up to
+/// the top edge, over the hidden title bar; a double-click there never zooms, minimises or expands the panel.
 @MainActor
 final class EditorPanel: NSPanel {
     /// Esc on the panel outside the editor web view (closes it, pinned or not). The web view's own Esc never calls
     /// it: the page posts `escape` itself when no editor menu, picker or tooltip used the key.
     var onEscape: (() -> Void)?
-    /// A double-click on the top strip (the hidden title bar).
+    /// A double-click on the tab row's top or side inset (`sendEvent`).
     var onResetSize: (() -> Void)?
     /// Maps the frame AppKit proposes during a live resize to the frame to use.
     var liveResizeFrame: ((CGRect) -> CGRect)?
@@ -65,14 +66,37 @@ final class EditorPanel: NSPanel {
         super.setFrame(frame, display: flag)
     }
 
-    /// A double-click on the top strip resets the size; it never reaches the title bar (no zoom or minimise).
+    /// A double-click on the tab row's top or side inset resets the size and goes no further: there AppKit would take
+    /// it as a double-click on the resize border (or the hidden title bar) and grow the panel to the screen's edges.
+    /// The rest of the row gets it (`PanelRootView`): a tab, a button, or the empty space, which resets the size too.
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown, event.clickCount == 2,
-           event.locationInWindow.y >= contentLayoutRect.maxY {
+        if event.type == .leftMouseDown, event.clickCount >= 2, isInTabRowInset(event.locationInWindow) {
             onResetSize?()
             return
         }
         super.sendEvent(event)
+    }
+
+    /// In the hidden title bar, and above the tab row or beside it (`PanelRootView.tabRowInsets`).
+    private func isInTabRowInset(_ point: CGPoint) -> Bool {
+        let insets = PanelRootView.tabRowInsets
+        return point.y >= contentLayoutRect.maxY
+            && (point.y >= frame.height - insets.top || point.x < insets.leading
+                || point.x > frame.width - insets.trailing)
+    }
+
+    /// The hidden title bar's double-click action (the user's "Double-click a window's title bar" setting) does
+    /// nothing: the tab row sits over it, and its double-click resets the size instead (`PanelRootView`).
+    override func zoom(_ sender: Any?) {
+        #if DEBUG
+        Log.panel.notice("panel zoom ignored")
+        #endif
+    }
+
+    override func miniaturize(_ sender: Any?) {
+        #if DEBUG
+        Log.panel.notice("panel miniaturize ignored")
+        #endif
     }
 
     /// Esc that no view handled. The web view passes up every Esc its page did not prevent, also one that closed the

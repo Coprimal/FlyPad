@@ -26,7 +26,7 @@ enum EdgeSnap {
     static let panelGap: CGFloat = 8
     /// Smallest panel size.
     static let minPanelSize = CGSize(width: 360, height: 240)
-    /// The panel's size until the user resizes it, and after a double-click on its top strip.
+    /// The panel's size until the user resizes it, and after a double-click on the empty part of its tab row.
     static let defaultPanelSize = CGSize(width: 520, height: 420)
 
     /// The button's frame for `placement`, with the x fraction clamped to 0...1.
