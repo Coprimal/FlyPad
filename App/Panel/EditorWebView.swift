@@ -37,11 +37,16 @@ struct EditorEdit {
 }
 
 /// The editor's web view. Transparent, so the panel's glass shows through the page. Reports appearance changes (the
-/// page's theme follows them) and ⌥Z (Wrap) to the host. Task 4.4 adds file drops here.
+/// page's theme follows them), ⌥Z (Wrap) and dropped files to the host. A drag carrying file URLs opens them as tabs
+/// and never reaches the page; any other drag (text into the editor) is WebKit's.
 final class EditorWebView: WKWebView {
     var onAppearanceChange: (() -> Void)?
     /// ⌥Z; true when it was used (false lets the key through to the page).
     var onToggleWrap: (() -> Bool)?
+    /// Files dropped on the editor, in the drag's order.
+    var onOpenFiles: (([URL]) -> Void)?
+
+    private static let fileURLsOnly: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -54,6 +59,30 @@ final class EditorWebView: WKWebView {
             return
         }
         super.keyDown(with: event)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard carriesFiles(sender) else { return super.draggingEntered(sender) }
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard carriesFiles(sender) else { return super.draggingUpdated(sender) }
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard carriesFiles(sender) else { return super.performDragOperation(sender) }
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: Self.fileURLsOnly) as? [URL]
+        guard let urls, !urls.isEmpty else { return false }
+        Log.bridge.notice("drop files=\(urls.count, privacy: .public)")
+        onOpenFiles?(urls)
+        return true
+    }
+
+    private func carriesFiles(_ sender: NSDraggingInfo) -> Bool {
+        onOpenFiles != nil
+            && sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: Self.fileURLsOnly)
     }
 }
 
@@ -86,6 +115,8 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     var onEscape: (() -> Void)?
     /// ⌥Z in the editor; true when it toggled Wrap.
     var onToggleWrap: (() -> Bool)?
+    /// Files dropped on the editor.
+    var onOpenFiles: (([URL]) -> Void)?
 
     private let editorFolder = Bundle.main.url(forResource: "EditorWeb", withExtension: nil)
     private var allowsNextPageLoad = false
@@ -125,6 +156,7 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         #endif
         webView.onAppearanceChange = { [weak self] in self?.appearanceChanged() }
         webView.onToggleWrap = { [weak self] in self?.onToggleWrap?() ?? false }
+        webView.onOpenFiles = { [weak self] urls in self?.onOpenFiles?(urls) }
         container.addSubview(webView)
         self.webView = webView
         isNewWebView = true
@@ -171,6 +203,7 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.uiDelegate = nil
         webView.onAppearanceChange = nil
         webView.onToggleWrap = nil
+        webView.onOpenFiles = nil
         webView.stopLoading()
         webView.removeFromSuperview()
         self.webView = nil
@@ -254,6 +287,17 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         _ = try? await call("close", "await flypad.close(tabId)", ["tabId": tabId])
         liveTabs.removeAll { $0 == tabId }
     }
+
+    #if DEBUG
+    /// Types `text` into the tab's editor as a user edit (DebugHooks' `insert`). False when the tab has no live editor
+    /// (`debugInsert` exists only once an `open` passed `debug`).
+    func debugInsert(_ tabId: String, _ text: String) async -> Bool {
+        let result = try? await call(
+            "debugInsert", "return flypad.debugInsert ? await flypad.debugInsert(tabId, text) : false",
+            ["tabId": tabId, "text": text])
+        return result as? Bool == true
+    }
+    #endif
 
     /// Gives the web view the keyboard and puts the caret in the active editor.
     func focus() async {

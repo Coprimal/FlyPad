@@ -58,6 +58,13 @@ enum Preferences {
         set { UserDefaults.standard.set(newValue, forKey: panelPinnedKey) }
     }
 
+    /// The view a newly opened Markdown file starts in (`wysiwyg` or `source`); missing means WYSIWYG.
+    static let defaultMarkdownModeKey = "defaultMarkdownMode"
+
+    static var defaultMarkdownMode: Document.Mode {
+        UserDefaults.standard.string(forKey: defaultMarkdownModeKey).flatMap(Document.Mode.init(rawValue:)) ?? .wysiwyg
+    }
+
     /// Defaults that apply until the user changes them; registered once at launch, never written.
     static func registerDefaults() {
         // Fast tooltips for the whole app: 0.25 s instead of 1.5 s.

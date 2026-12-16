@@ -26,6 +26,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     #if DEBUG
     private var debugHooks: DebugHooks?
     #endif
+    /// The quit request's 1 s cap; set once a quit started.
+    private var quitCap: Timer?
+    private var quitReplied = false
+    private static let quitWriteCap: TimeInterval = 1
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
@@ -49,7 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         floatingButton = button
         panelController = panel
         // Before `updater.start()`, so Sparkle sees the badge listener before its launch check.
-        statusItem = StatusItemController(updater: updater, onTogglePanel: { [weak panel] in panel?.toggle() })
+        statusItem = StatusItemController(updater: updater, onTogglePanel: { [weak panel] in panel?.toggle() },
+                                          onNewTab: { [weak self] in self?.newTab() })
         #if DEBUG
         hooks.panel = panel
         hooks.readyWait = { [weak panel] _ in await panel?.editor.waitUntilReady() }
@@ -60,11 +65,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         updater.start()
     }
 
+    /// Quit: the editor's unsent edits (only in the page, up to 400 ms of typing) are taken and written first, for at
+    /// most `quitWriteCap`.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let editor = panelController?.editor else { return .terminateNow }
+        // A second request while waiting: the first one replies.
+        guard quitCap == nil else { return .terminateLater }
+        // In the common modes, so it also fires in the run loop mode AppKit uses while it waits for the reply.
+        let cap = Timer(timeInterval: Self.quitWriteCap, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.replyToTerminate(capped: true) }
+        }
+        RunLoop.main.add(cap, forMode: .common)
+        quitCap = cap
+        editor.flushForQuit { [weak self] in self?.replyToTerminate(capped: false) }
+        return .terminateLater
+    }
+
+    /// Once, from whichever comes first: the writes or the cap.
+    private func replyToTerminate(capped: Bool) {
+        guard !quitReplied else { return }
+        quitReplied = true
+        quitCap?.invalidate()
+        if capped { Log.io.notice("quit write cap reached") }
+        NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         #if DEBUG
         debugHooks?.stop()
         debugHooks = nil
         #endif
+        // A change inside the 0.3 s save delay would be lost otherwise.
+        panelController?.editor.store.saveNow()
         panelController?.hide()
         panelController = nil
         statusItem?.remove()
@@ -77,12 +109,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func checkForUpdates() { updater.checkForUpdates() }
 
-    /// Disabled while the updater is off (no `SUPublicEDKey` yet).
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        menuItem.action == #selector(checkForUpdates) ? updater.canCheck : true
+    /// A new untitled tab; opens the panel when it is hidden (status menu).
+    @objc private func newTab() {
+        guard let panelController else { return }
+        panelController.editor.newTab()
+        if !panelController.isVisible { panelController.show() }
     }
 
-    /// App and Edit menus: without the Edit menu, ⌘C, ⌘V and ⌘Z never reach the editor.
+    @objc private func closeTab() { panelController?.editor.closeActive() }
+    @objc private func selectNextTab() { panelController?.editor.selectAdjacent(1) }
+    @objc private func selectPreviousTab() { panelController?.editor.selectAdjacent(-1) }
+    @objc private func selectTab(_ sender: NSMenuItem) { panelController?.editor.select(number: sender.tag) }
+
+    /// Updates: disabled while the updater is off (no `SUPublicEDKey` yet). File: only while the panel is shown.
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(checkForUpdates): updater.canCheck
+        case #selector(newTab), #selector(closeTab), #selector(selectNextTab), #selector(selectPreviousTab),
+             #selector(selectTab(_:)):
+            panelController?.isVisible == true
+        default: true
+        }
+    }
+
+    /// App, File and Edit menus: without the Edit menu, ⌘C, ⌘V and ⌘Z never reach the editor. The panel's key
+    /// monitor (`PanelEditorModel`) handles the File shortcuts first while the panel is key, so the page never takes
+    /// them and ⌘W never closes the panel window.
     private func makeMainMenu() -> NSMenu {
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
@@ -93,6 +145,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                         keyEquivalent: "h").keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit FlyPad", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let fileMenu = NSMenu(title: "File")
+        for (title, action, key, modifiers) in [
+            ("New Tab", #selector(newTab), "t", NSEvent.ModifierFlags.command),
+            ("Close Tab", #selector(closeTab), "w", .command),
+            ("Show Next Tab", #selector(selectNextTab), "\t", .control),
+            // Shift+Tab types the back-tab character.
+            ("Show Previous Tab", #selector(selectPreviousTab), "\u{19}", [.control, .shift]),
+        ] {
+            let item = fileMenu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.target = self
+        }
+        fileMenu.addItem(.separator())
+        for number in 1...9 {
+            let item = fileMenu.addItem(withTitle: number == 9 ? "Last Tab" : "Tab \(number)",
+                                        action: #selector(selectTab(_:)), keyEquivalent: "\(number)")
+            item.tag = number
+            item.target = self
+        }
         let editMenu = NSMenu(title: "Edit")
         // No typed selectors for these: the responder chain (the web view, text fields) answers them.
         editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -103,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let mainMenu = NSMenu()
-        for submenu in [appMenu, editMenu] {
+        for submenu in [appMenu, fileMenu, editMenu] {
             let item = NSMenuItem()
             item.submenu = submenu
             mainMenu.addItem(item)

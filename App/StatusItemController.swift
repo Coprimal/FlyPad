@@ -1,21 +1,23 @@
 import AppKit
 
-/// FlyPad's menu bar item: the template logo and a plain AppKit menu (Show/Hide Panel, Check for Updates…, Quit
-/// FlyPad). While an update waits (`Updater.availableUpdateVersion`), the logo has a download badge at its
+/// FlyPad's menu bar item: the template logo and a plain AppKit menu (Show/Hide Panel, New Tab, Check for Updates…,
+/// Quit FlyPad). While an update waits (`Updater.availableUpdateVersion`), the logo has a download badge at its
 /// bottom-right corner and "Check for Updates…" reads "Update to FlyPad <version>…". `remove()` takes it out of the
 /// menu bar.
 @MainActor
 final class StatusItemController: NSObject, NSMenuItemValidation {
     private let updater: Updater
     private let onTogglePanel: () -> Void
+    private let onNewTab: () -> Void
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let logo: NSImage?
     private var appearanceObservation: NSKeyValueObservation?
     private lazy var updatesItem = item("Check for Updates…", #selector(checkForUpdates))
 
-    init(updater: Updater, onTogglePanel: @escaping () -> Void) {
+    init(updater: Updater, onTogglePanel: @escaping () -> Void, onNewTab: @escaping () -> Void) {
         self.updater = updater
         self.onTogglePanel = onTogglePanel
+        self.onNewTab = onNewTab
         // Template silhouette of the app logo (StatusIcon.png + @2x), so it follows the menu bar's light/dark tint.
         let logo = NSImage(named: "StatusIcon")
         logo?.isTemplate = true
@@ -24,6 +26,7 @@ final class StatusItemController: NSObject, NSMenuItemValidation {
         super.init()
         let menu = NSMenu()
         menu.addItem(item("Show/Hide Panel", #selector(togglePanel)))
+        menu.addItem(item("New Tab", #selector(newTab)))
         menu.addItem(.separator())
         menu.addItem(updatesItem)
         menu.addItem(.separator())
@@ -104,6 +107,7 @@ final class StatusItemController: NSObject, NSMenuItemValidation {
     }
 
     @objc private func togglePanel() { onTogglePanel() }
+    @objc private func newTab() { onNewTab() }
     @objc private func checkForUpdates() { updater.checkForUpdates() }
     @objc private func quit() { NSApp.terminate(nil) }
 }

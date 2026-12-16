@@ -26,9 +26,11 @@ enum DebugOptions {
 
 /// Runs commands posted as the distributed notification `com.math2it.flypad.debug` (`scripts/debug-send.swift`).
 /// userInfo: `batch` (an id) and `commands` (one command per line, `<name> [arg]`). Batches run strictly in order,
-/// one after the other, and so do the commands of a batch; each logs `debug done <name>`. `show` (and, later,
-/// `newTab`, `selectTab`, `open`) waits for the target tab's `ready` through `readyWait`, up to 5 s (`debug timeout
-/// <name>`). After a batch, `com.math2it.flypad.debug.done` is posted with `batch` and `timeouts`.
+/// one after the other, and so do the commands of a batch; each logs `debug done <name>`. `show`, `newTab`,
+/// `selectTab <i>` and `open <path>` (the rest of the line, spaces kept; opened as a drop of that file) wait for the
+/// target tab's `ready` through `readyWait`, up to 5 s (`debug timeout <name>`); a tab with no editor is done at once.
+/// `closeTab <i>`, `insert <text>` (a real user edit in the active tab) and `mode <wysiwyg|source>` act on the tabs at
+/// once. After a batch, `com.math2it.flypad.debug.done` is posted with `batch` and `timeouts`.
 @MainActor
 final class DebugHooks: NSObject {
     static let commandName = Notification.Name("com.math2it.flypad.debug")
@@ -96,11 +98,50 @@ final class DebugHooks: NSObject {
             case "quit":
                 Log.panel.notice("debug done \(name, privacy: .public)")
                 postDone(batch: batch, timeouts: timeouts)
-                NSApp.terminate(nil)
+                // From the run loop, not from this main-queue job: AppKit's wait for the quit reply would run nested
+                // in it, and the main queue does not drain re-entrantly, so the quit flush could never finish.
+                RunLoop.main.perform(inModes: [.common]) {
+                    MainActor.assumeIsolated { NSApp.terminate(nil) }
+                }
                 return
+            case "newTab":
+                panel?.editor.newTab()
+                let ready = await awaitReady(name)
+                if !ready { timeouts += 1 }
+            case "selectTab", "closeTab":
+                guard let editor = panel?.editor, let index = Int(argument),
+                      editor.store.tabs.indices.contains(index) else {
+                    Log.panel.notice("debug error \(name, privacy: .public) index=\(argument, privacy: .public)")
+                    break
+                }
+                let id = editor.store.tabs[index].id
+                if name == "closeTab" {
+                    editor.close(id)
+                } else {
+                    editor.select(id)
+                    let ready = await awaitReady(name)
+                    if !ready { timeouts += 1 }
+                }
+            case "insert":
+                if await panel?.editor.debugInsert(argument) != true {
+                    Log.panel.notice("debug error insert no live editor")
+                }
+            case "mode":
+                guard let mode = EditorMode(rawValue: argument) else {
+                    Log.panel.notice("debug error mode value=\(argument, privacy: .public)")
+                    break
+                }
+                _ = await panel?.editor.setMode(mode)?.value
+            case "open":
+                guard let editor = panel?.editor, argument.hasPrefix("/") else {
+                    Log.panel.notice("debug error open path=\(argument, privacy: .public)")
+                    break
+                }
+                editor.open([URL(filePath: argument)])
+                let ready = await awaitReady(name)
+                if !ready { timeouts += 1 }
             default:
-                // 4.2: newTab, selectTab, closeTab, insert, mode; 4.4: open; 5.2: settings; 5.3: fakeUpdate,
-                // clearUpdate.
+                // 5.2: settings; 5.3: fakeUpdate, clearUpdate.
                 Log.panel.notice("debug unsupported \(name, privacy: .public)")
             }
             // The command word only: an argument may be user text (`insert`).
