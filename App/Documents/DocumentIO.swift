@@ -255,8 +255,10 @@ final class DocumentIO: @unchecked Sendable {
         }
         let values = try? url.resolvingSymlinksInPath()
             .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
-        // Some volumes report neither: then the write is attempted.
-        let available = values?.volumeAvailableCapacityForImportantUsage ?? values?.volumeAvailableCapacity.map(Int64.init)
+        // Important usage is 0, not nil, where macOS can't tell (WebDAV, small APFS and ExFAT disks): then the plain
+        // capacity counts. Some volumes report neither: then the write is attempted.
+        let important = values?.volumeAvailableCapacityForImportantUsage ?? 0
+        let available = important > 0 ? important : values?.volumeAvailableCapacity.map(Int64.init)
         if let available, available < Int64(data.count) { throw WriteError.noSpace }
         if let expected {
             let current = read(handle, limit: maxFileBytes)

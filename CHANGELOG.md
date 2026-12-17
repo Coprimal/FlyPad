@@ -18,6 +18,9 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 - The tab of a missing file has its name struck through, instead of "Missing".
 - Untitled tabs are named "Untitled 1", "Untitled 2", … instead of taking their first line as title. Rename still names them.
 
+### Fixed
+- Edits are saved on volumes whose free space macOS reports as 0, such as WebDAV servers and some small disks. They failed as if the disk was full.
+
 ### Removed
 - The formatting toolbar that showed over selected text.
 
