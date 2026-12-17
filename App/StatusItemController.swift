@@ -1,6 +1,6 @@
 import AppKit
 
-/// FlyPad's menu bar item: the template logo and a plain AppKit menu (Show/Hide Panel, New Tab, Settings…, Check for
+/// FlyPad's menu bar item: the template logo and a plain AppKit menu (Show/Hide Panel, New Tab, Settings…, About, Check for
 /// Updates…, Quit FlyPad). While an update waits (`Updater.availableUpdateVersion`), the logo has a download badge at its
 /// bottom-right corner and "Check for Updates…" reads "Update to FlyPad <version>…". `remove()` takes it out of the
 /// menu bar.
@@ -32,6 +32,7 @@ final class StatusItemController: NSObject, NSMenuItemValidation {
         menu.addItem(item("New Tab", #selector(newTab)))
         menu.addItem(item("Settings…", #selector(showSettings)))
         menu.addItem(.separator())
+        menu.addItem(item("About FlyPad", #selector(showAbout)))
         menu.addItem(updatesItem)
         menu.addItem(.separator())
         menu.addItem(item("Quit FlyPad", #selector(quit), key: "q"))
@@ -113,6 +114,7 @@ final class StatusItemController: NSObject, NSMenuItemValidation {
     @objc private func togglePanel() { onTogglePanel() }
     @objc private func newTab() { onNewTab() }
     @objc private func showSettings() { onShowSettings() }
+    @objc private func showAbout() { AboutPanel.show() }
     @objc private func checkForUpdates() { updater.checkForUpdates() }
     @objc private func quit() { NSApp.terminate(nil) }
 }

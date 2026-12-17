@@ -145,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if !panelController.isVisible { panelController.show() }
     }
 
+    @objc private func showAbout() { AboutPanel.show() }
     @objc private func closeTab() { panelController?.editor.closeActive() }
     @objc private func saveTab() { panelController?.editor.saveActive() }
     @objc private func reopenClosedTab() { panelController?.editor.reopenClosedTab() }
@@ -170,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// them and ⌘W never closes the panel window.
     private func makeMainMenu() -> NSMenu {
         let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "About FlyPad", action: #selector(showAbout), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
             .target = self
         appMenu.addItem(.separator())

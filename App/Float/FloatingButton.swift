@@ -8,7 +8,7 @@ import os
 /// freely (`onDragStart` fires once), and on mouse-up it stays where it was dropped, kept inside the screen under the
 /// cursor (`EdgeSnap`), and saves the placement for that display (`Preferences`). It sits on the display it was last dropped
 /// on, or on the main display (bottom-right by default), and is re-placed when the screens change. A right click opens
-/// a menu with Quit FlyPad.
+/// a menu with About FlyPad and Quit FlyPad.
 ///
 /// Static: the picture is rendered once into a bitmap held by one layer; no timer, no animation.
 @MainActor
@@ -218,6 +218,8 @@ private final class ButtonView: NSView {
         setAccessibilityLabel("FlyPad")
         // AppKit opens it on a right click or a Control-click.
         let menu = NSMenu()
+        menu.addItem(withTitle: "About FlyPad", action: #selector(showAbout), keyEquivalent: "").target = self
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Quit FlyPad", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
             .target = NSApp
         self.menu = menu
@@ -225,6 +227,8 @@ private final class ButtonView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @objc private func showAbout() { AboutPanel.show() }
 
     /// The app is rarely active: the first press must reach the button.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
