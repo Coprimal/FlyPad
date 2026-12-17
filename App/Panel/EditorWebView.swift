@@ -407,7 +407,11 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
             Log.bridge.notice("webview reloaded pid=\(pid, privacy: .public)")
         }
         #else
-        Log.bridge.notice(isNewWebView ? "webview created" : "webview reloaded")
+        if isNewWebView {
+            Log.bridge.notice("webview created")
+        } else {
+            Log.bridge.notice("webview reloaded")
+        }
         #endif
         isNewWebView = false
         let reopen = liveTabs

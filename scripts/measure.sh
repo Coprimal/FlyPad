@@ -296,7 +296,7 @@ mem_report() {
   return 0
 }
 
-# cpu_sample <pid> <seconds>: sets CPU_AVG (%), WAKEUPS (total) and WAKEUPS_PER_S (first sample skipped, as CmdTab).
+# cpu_sample <pid> <seconds>: sets CPU_AVG (%), WAKEUPS (total) and WAKEUPS_PER_S (first sample skipped).
 cpu_sample() {
   local pid="$1" secs="$2" out
   echo "==> Sampling pid $pid for $secs s (top, 1 s interval)…"

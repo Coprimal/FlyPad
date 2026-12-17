@@ -34,6 +34,21 @@ and drag FlyPad to `/Applications`, or install it with [Homebrew](https://brew.s
 brew install --cask coprimal/tap/flypad
 ```
 
+## Requirements
+
+- macOS 15 or later, on Apple silicon or Intel.
+
+## Build
+
+Needs Xcode 27, [XcodeGen](https://github.com/yonaskolb/XcodeGen) and Node 22 (only to rebuild the web editor).
+
+```sh
+xcodegen generate
+xcodebuild -project FlyPad.xcodeproj -scheme FlyPad -configuration Debug build
+```
+
+Without the Developer ID certificate, add `CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM=`. More in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 [MIT](LICENSE)

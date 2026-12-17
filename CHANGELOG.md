@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses the `## [X.Y.Z]` section of the version being released as the GitHub Release notes.
+
+## [Unreleased]
+
+### Added
+- A small floating button that stays above every window. Drag it along the bottom or top edge of the screen; its place is kept per display.
+- Click it, or press the global hotkey ⌥Space, to open a glass panel with the editor.
+- Tabs, one file per tab. Drop files on the panel to open them in new tabs.
+- Markdown files open in WYSIWYG or Source mode, chosen per tab. The default mode is a setting.
+- Code files (Swift, Python, JavaScript, TypeScript, Rust, Go, JSON, YAML, shell and more) open with syntax highlighting.
+- Code blocks in Markdown have syntax highlighting, a copy button and their own word-wrap toggle (off by default).
+- Word wrap is on by default; toggle it from the panel toolbar or in Settings.
+- Edits are saved on their own, a moment after you stop typing.
+- Open files reload when another app changes them. A deleted or moved file keeps its tab, marked "Missing", with its last text.
+- Untitled tabs and the open tabs are restored after quitting FlyPad or restarting the Mac.
+- Settings opens in a tab: floating button, global hotkey, default Markdown mode, word wrap, theme, launch at login and update checks.
+- A menu bar icon with Show/Hide Panel, New Tab, Settings, Check for Updates and Quit.
+- Updates through Sparkle, checked daily in the background. When one is available, the menu bar icon gets a download badge and the panel shows an Update button, with no dialog.
+
+## [0.1.0] - YYYY-MM-DD
+
+- First version.
