@@ -27,7 +27,9 @@ struct TabBarView: View {
                             let id = document.id
                             TabItem(title: document.title, isActive: id == model.store.activeId,
                                     notSaved: model.store.unsaved.contains(id),
-                                    missing: document.state == .missing, pinned: document.pinned,
+                                    missing: document.state == .missing
+                                        || document.state == .unavailable(.missing),
+                                    pinned: document.pinned,
                                     renaming: id == model.renamingId,
                                     renameText: document.kind == .scratch
                                         ? document.customTitle ?? document.title : document.title,
@@ -138,7 +140,7 @@ private struct TabItem: View {
     let isActive: Bool
     /// The last write failed: the text is only in memory.
     let notSaved: Bool
-    /// The file was deleted or moved away: the text is kept but never written.
+    /// The file was deleted or moved away: the text, if it was loaded, is kept but never written.
     let missing: Bool
     let pinned: Bool
     /// Rename…: the title is a text field, prefilled with `renameText`.
@@ -190,6 +192,7 @@ private struct TabItem: View {
             HStack(spacing: 4) {
                 Text(title)
                     .font(.callout)
+                    .strikethrough(missing)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .foregroundStyle(isActive ? Color.primary : Color.secondary)
