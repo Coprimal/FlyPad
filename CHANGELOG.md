@@ -4,6 +4,8 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-17
+
 ### Added
 - A small floating button that stays above every window. Drag it along the bottom or top edge of the screen; its place is kept per display.
 - Click it, or press the global hotkey ⌃⇧Space, to open a glass panel with the editor.
@@ -19,7 +21,3 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 - Settings opens in a tab: floating button, global hotkey, default Markdown mode, word wrap, theme, launch at login and update checks.
 - A menu bar icon with Show/Hide Panel, New Tab, Settings, Check for Updates and Quit.
 - Updates through Sparkle, checked daily in the background. When one is available, the menu bar icon gets a download badge and the panel shows an Update button, with no dialog.
-
-## [0.1.0] - YYYY-MM-DD
-
-- First version.
