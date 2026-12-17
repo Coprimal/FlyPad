@@ -144,6 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func closeTab() { panelController?.editor.closeActive() }
+    @objc private func reopenClosedTab() { panelController?.editor.reopenClosedTab() }
     @objc private func selectNextTab() { panelController?.editor.selectAdjacent(1) }
     @objc private func selectPreviousTab() { panelController?.editor.selectAdjacent(-1) }
     @objc private func selectTab(_ sender: NSMenuItem) { panelController?.editor.select(number: sender.tag) }
@@ -152,6 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(checkForUpdates): updater.canCheck
+        case #selector(reopenClosedTab):
+            panelController?.isVisible == true && panelController?.editor.canReopenClosedTab == true
         case #selector(newTab), #selector(closeTab), #selector(selectNextTab), #selector(selectPreviousTab),
              #selector(selectTab(_:)):
             panelController?.isVisible == true
@@ -176,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         for (title, action, key, modifiers) in [
             ("New Tab", #selector(newTab), "t", NSEvent.ModifierFlags.command),
             ("Close Tab", #selector(closeTab), "w", .command),
+            ("Reopen Closed Tab", #selector(reopenClosedTab), "t", [.command, .shift]),
             ("Show Next Tab", #selector(selectNextTab), "\t", .control),
             // Shift+Tab types the back-tab character.
             ("Show Previous Tab", #selector(selectPreviousTab), "\u{19}", [.control, .shift]),

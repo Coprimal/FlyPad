@@ -51,6 +51,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.onTabDragStart = { [weak self] id in self?.editor.beginTabDrag(id) }
         panel.onTabDrag = { [weak self] x in self?.editor.dragTab(toX: x) }
         panel.onTabDragEnd = { [weak self] in self?.editor.endTabDrag() }
+        panel.onTabMiddleClick = { [weak self] id in self?.editor.close(id) }
         panel.liveResizeFrame = { [weak self] proposed in
             guard let self else { return proposed }
             return EdgeSnap.liveResizedPanelFrame(proposed, button: self.button.frame, edge: self.button.edge,

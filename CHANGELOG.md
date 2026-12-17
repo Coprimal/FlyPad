@@ -8,6 +8,7 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 - A small floating button that stays above every window. Drag it along the bottom or top edge of the screen; its place is kept per display.
 - Click it, or press the global hotkey ⌃⇧Space, to open a glass panel with the editor.
 - Tabs, one file per tab. Drop files on the panel to open them in new tabs.
+- Close a tab with ⌘W or a middle click on it. ⌘⇧T reopens the tabs you closed, the last one first (up to 20 per launch).
 - Markdown files open in WYSIWYG or Source mode, chosen per tab. The default mode is a setting.
 - Code files (Swift, Python, JavaScript, TypeScript, Rust, Go, JSON, YAML, shell and more) open with syntax highlighting.
 - Code blocks in Markdown have syntax highlighting, a copy button and their own word-wrap toggle (off by default).

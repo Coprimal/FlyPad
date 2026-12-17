@@ -196,6 +196,22 @@ final class PanelEditorModel {
         if let id = store.activeId { close(id) }
     }
 
+    var canReopenClosedTab: Bool { store.canReopenClosed }
+
+    /// ⌘⇧T: the last closed tab back (`TabStore.reopenClosed`), after every close queued before it, so the tab just
+    /// closed is the one that comes back, with its last edit. A beep when none is left.
+    func reopenClosedTab() {
+        cancelRename()
+        enqueue { [self] in
+            let previous = store.activeId
+            guard store.reopenClosed() != nil else {
+                NSSound.beep()
+                return
+            }
+            if store.activeId != previous { activeTabChanged() }
+        }
+    }
+
     /// Whether Close Others would close anything: another tab that is not pinned.
     func canCloseOthers(_ id: UUID) -> Bool {
         store.tabs.contains { $0.id != id && !$0.pinned }
@@ -712,6 +728,10 @@ final class PanelEditorModel {
             }
             return true
         }
+        if key.modifiers == [.command, .shift], key.character == "t" {
+            reopenClosedTab()
+            return true
+        }
         guard key.modifiers == .command, let character = key.character else { return false }
         switch character {
         case "t": newTab()
@@ -723,9 +743,10 @@ final class PanelEditorModel {
         return true
     }
 
-    /// ⌃Tab, ⌃⇧Tab, ⌘T, ⌘W or ⌘1-⌘9.
+    /// ⌃Tab, ⌃⇧Tab, ⌘T, ⌘⇧T, ⌘W or ⌘1-⌘9.
     private static func isTabShortcut(_ key: TabKey) -> Bool {
         if key.keyCode == 48 { return key.modifiers == .control || key.modifiers == [.control, .shift] }
+        if key.modifiers == [.command, .shift] { return key.character == "t" }
         guard key.modifiers == .command, let character = key.character else { return false }
         return character == "t" || character == "w" || Int(character).map { (1...9).contains($0) } == true
     }

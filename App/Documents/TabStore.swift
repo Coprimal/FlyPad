@@ -13,6 +13,14 @@ import os
 final class TabStore {
     static let saveDelay: TimeInterval = 0.3
     static let settingsTitle = "Settings"
+    static let closedTabLimit = 20
+
+    /// A closed tab as Reopen Closed Tab brings it back: its document, its place, and an untitled tab's last text.
+    private struct ClosedTab {
+        let document: Document
+        let index: Int
+        let text: String?
+    }
 
     private(set) var tabs: [Document] = []
     private(set) var activeId: UUID?
@@ -29,8 +37,12 @@ final class TabStore {
     /// `replace` calls in flight per tab: `changed` is dropped until they resolve, so an edit posted while a replace
     /// waits on the page's queue never lands over the replaced text.
     @ObservationIgnored private var replacing: [UUID: Int] = [:]
-    /// Tabs removed from the list whose editor is still being flushed: their last edit is still written.
-    @ObservationIgnored private var closing: [UUID: Document] = [:]
+    /// Tabs removed from the list whose editor is still being flushed, with their place: their last edit is still
+    /// written.
+    @ObservationIgnored private var closing: [UUID: (document: Document, index: Int)] = [:]
+    /// Closed tabs Reopen Closed Tab (⌘⇧T) brings back, the last closed at the end; at most `closedTabLimit`, for
+    /// this launch only.
+    @ObservationIgnored private var closedTabs: [ClosedTab] = []
     /// "Untitled N" of each untitled tab: the smallest number no other open untitled tab has, given again in tab order
     /// at restore (so numbers can shift after a relaunch when an earlier untitled tab was closed).
     @ObservationIgnored private var untitledNumbers: [UUID: Int] = [:]
@@ -165,7 +177,7 @@ final class TabStore {
     /// its editor still holds (flushed by the caller) is written first.
     func close(_ id: UUID) {
         guard let index = index(of: id) else { return }
-        closing[id] = tabs.remove(at: index)
+        closing[id] = (tabs.remove(at: index), index)
         unsaved.remove(id)
         untitledNumbers[id] = nil
         watchFiles()
@@ -177,6 +189,39 @@ final class TabStore {
             activeId = tabs[min(index, tabs.count - 1)].id
         }
         scheduleSave()
+    }
+
+    var canReopenClosed: Bool { !closedTabs.isEmpty }
+
+    /// Reopen Closed Tab: the last closed tab back at its place (inside the unpinned tabs), made active. A file is
+    /// opened again from its path (its open tab when it is already open), an untitled tab gets a new tab with its last
+    /// text, written to a new untitled file (its old file went to the Trash), the Settings tab is shown. Nil when no
+    /// closed tab is left.
+    @discardableResult
+    func reopenClosed() -> UUID? {
+        guard let closed = closedTabs.popLast() else { return nil }
+        let count = tabs.count
+        let id: UUID
+        switch closed.document.kind {
+        case .file:
+            guard let path = closed.document.path else { return nil }
+            id = open(URL(filePath: path))
+            if tabs.count > count, let mode = closed.document.mode { setMode(id, mode) }
+        case .scratch:
+            let document = Document(kind: .scratch, mode: closed.document.mode,
+                                    customTitle: closed.document.customTitle)
+            id = document.id
+            insertUntitled(document, text: closed.text ?? "")
+            activeId = id
+            if let text = closed.text { write(document, text: text, rev: 0) }
+        case .settings:
+            id = openSettings()
+        }
+        if tabs.count > count { move(id, to: closed.index) }
+        Log.tabs.notice(
+            "reopen closed tabId=\(id.uuidString, privacy: .public) kind=\(closed.document.kind.rawValue, privacy: .public) left=\(self.closedTabs.count, privacy: .public)")
+        scheduleSave()
+        return id
     }
 
     /// Moves a tab to `index`, kept inside its group (pinned tabs first). True when it moved.
@@ -310,10 +355,16 @@ final class TabStore {
     /// After a closed tab's editor was flushed: its untitled file goes to the Trash (or is deleted when empty), a real
     /// file's disk state is dropped. Every write queued before runs first.
     func finishClose(_ id: UUID) {
-        guard let document = closing.removeValue(forKey: id) else { return }
+        guard let closed = closing.removeValue(forKey: id) else { return }
+        let document = closed.document
         let text = texts.removeValue(forKey: id)
         revs[id] = nil
         replacing[id] = nil
+        // An untitled tab without text has nothing to bring back (its file is deleted, not trashed).
+        if document.kind != .scratch || !(text ?? "").allSatisfy(\.isWhitespace) {
+            closedTabs.append(ClosedTab(document: document, index: closed.index, text: text))
+            if closedTabs.count > Self.closedTabLimit { closedTabs.removeFirst() }
+        }
         switch document.kind {
         case .scratch: io.closeScratch(id, text: text)
         case .file: io.forget(id)
@@ -330,7 +381,7 @@ final class TabStore {
     /// greater than the last one Swift saw or set, so a late push never undoes a newer text, and while a `replace` for
     /// the tab is in flight.
     func apply(_ edit: EditorEdit) {
-        guard let id = UUID(uuidString: edit.tabId), let document = document(id) ?? closing[id] else { return }
+        guard let id = UUID(uuidString: edit.tabId), let document = document(id) ?? closing[id]?.document else { return }
         guard edit.rev > rev(id), replacing[id] == nil else {
             Log.tabs.notice(
                 "changed dropped tabId=\(edit.tabId, privacy: .public) rev=\(edit.rev, privacy: .public) last=\(self.rev(id), privacy: .public) replacing=\(self.replacing[id] != nil, privacy: .public)")

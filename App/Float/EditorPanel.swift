@@ -44,6 +44,8 @@ final class EditorPanel: NSPanel {
     var onTabDrag: ((CGFloat) -> Void)?
     /// The press that moved a tab was released.
     var onTabDragEnd: (() -> Void)?
+    /// A middle-button click (press and release) on a tab: closes it, as in browsers.
+    var onTabMiddleClick: ((UUID) -> Void)?
 
     /// Movement under this, in points, between press and release keeps a press on the tab row a click.
     static let moveSlop: CGFloat = 3
@@ -53,6 +55,8 @@ final class EditorPanel: NSPanel {
     /// The pressed tab and the press in window coordinates; nil for any other press.
     private var tabPress: (id: UUID, location: CGPoint)?
     private var draggingTab = false
+    /// The tab under a middle-button press; nil for any other press.
+    private var middlePress: UUID?
 
     init() {
         super.init(
@@ -188,6 +192,11 @@ final class EditorPanel: NSPanel {
                 }
                 return
             }
+        case .otherMouseDown where event.buttonNumber == 2:
+            middlePress = tab(at: event.locationInWindow)
+        case .otherMouseUp where event.buttonNumber == 2:
+            if let id = middlePress, tab(at: event.locationInWindow) == id { onTabMiddleClick?(id) }
+            middlePress = nil
         default:
             break
         }
@@ -200,6 +209,12 @@ final class EditorPanel: NSPanel {
         let insets = PanelRootView.tabRowInsets
         return point.y >= frame.height - PanelRootView.tabRowBandHeight && point.y < frame.height - insets.top
             && point.x >= insets.leading && point.x <= frame.width - insets.trailing
+    }
+
+    /// The tab at a window point on the tab row, if any.
+    private func tab(at point: CGPoint) -> UUID? {
+        guard isInTabRow(point), case .tab(let id) = tabRowPress?(contentPoint(point)) else { return nil }
+        return id
     }
 
     /// A window point (y up) in the content view's space with y down, where SwiftUI's global frames are: the content
