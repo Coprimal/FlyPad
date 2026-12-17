@@ -1,0 +1,17 @@
+# FlyPad
+
+> FlyPad is a free, open-source (MIT) macOS app: a floating button opens a glass panel with tabs for quick notes, Markdown (WYSIWYG or Source) and code files with syntax highlighting.
+
+FlyPad runs on macOS 15 and later, on Apple silicon and Intel. Open the panel with the floating button or the global hotkey Control-Shift-Space. Edits are saved automatically; untitled tabs survive a quit or a restart, and open files reload when another app changes them. Tabs can be reordered, pinned, renamed, closed with Command-W or a middle click and reopened with Command-Shift-T.
+
+## Pages
+
+- [Home](https://flypad.coprimal.dev/): what FlyPad is and how to get it
+- [Privacy](https://flypad.coprimal.dev/privacy.html): what FlyPad collects, stores and sends
+
+## Links
+
+- [Source code](https://github.com/Coprimal/FlyPad)
+- [Releases](https://github.com/Coprimal/FlyPad/releases)
+- [Changelog](https://github.com/Coprimal/FlyPad/blob/main/CHANGELOG.md)
+

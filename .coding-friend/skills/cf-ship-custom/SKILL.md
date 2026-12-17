@@ -12,8 +12,9 @@ This is a **version bump + changelog + ship** workflow for FlyPad. The release r
 sign → Sparkle helper re-sign → notarize + staple → zip + DMG → GitHub Release → Sparkle appcast →
 Homebrew cask (`Casks/flypad.rb` in the tap `Coprimal/homebrew-tap`, `brew install --cask coprimal/tap/flypad`).
 The only CI is `.github/workflows/pages.yml` and `.github/workflows/notify-site.yml`: the appcast is
-`appcast.xml` committed on `main`, and each push of it deploys it to
-`https://flypad.coprimal.dev/appcast.xml` (`SUFeedURL`); `notify-site.yml` refreshes coprimal.dev
+`appcast.xml` committed on `main`, and each push of it (or of `website/`) deploys the landing site
+`website/` together with it to `https://flypad.coprimal.dev` (appcast at `/appcast.xml`, the
+`SUFeedURL`; the site's version badge reads it); `notify-site.yml` refreshes coprimal.dev
 when a release is published. The app runs on macOS 15.0 and later on Apple silicon and Intel
 (release builds are universal); releases are built with Xcode 27+ (the project is generated for
 Xcode 27).
