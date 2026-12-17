@@ -34,4 +34,19 @@ public class LinkPolicyTests
                                      "mailto:a@b.c%0Abcc=x", "mailto:a%0Abcc=x@b.c" })
             Assert.Equal(new LinkPolicy.Decision.Refuse("mailto"), LinkPolicy.Decide(href));
     }
+
+    // A mailto link with attach is refused: its query keeps only subject, body, cc, bcc and to (keys percent-decoded), cc,
+    // bcc and to hold addresses, and no address has a "%".
+    [Theory]
+    [InlineData("mailto:a@b.c?attach=/etc/passwd")]
+    [InlineData("mailto:a@b.c?subject=Hi&Attachment=C:%5Cx.txt")]
+    [InlineData("mailto:a@b.c?%61ttach=x")]
+    [InlineData("mailto:a@b.c?x-unknown=1")]
+    [InlineData("mailto:a@b.c,d@e.f?%74o=g@h.i")]
+    [InlineData("mailto:a@b.c?bcc=x")]
+    [InlineData("mailto:a@b.c?cc=d%40e.f")]
+    [InlineData("mailto:a%26b@c.d")]
+    [InlineData("mailto:a@b.c#?attach=x")]
+    public void MailLinkWithOtherFieldsIsRefused(string href) =>
+        Assert.Equal(new LinkPolicy.Decision.Refuse("mailto"), LinkPolicy.Decide(href));
 }

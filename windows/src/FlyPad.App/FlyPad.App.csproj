@@ -15,6 +15,9 @@
     <AssemblyName>FlyPad</AssemblyName>
     <RootNamespace>FlyPad</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\FlyPad.ico</ApplicationIcon>
+    <!-- Program.cs is the entry point (Velopack, single instance); the XAML compiler must not generate a Main. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <!-- CsWin32 (NativeMethods.txt) generates unsafe code. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Never PublishTrimmed or NativeAOT: CsWin32 classic COM interop breaks under trimming and AOT. -->
@@ -30,6 +33,8 @@
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" />
     <PackageReference Include="Microsoft.Web.WebView2" />
     <PackageReference Include="Microsoft.Windows.CsWin32" PrivateAssets="all" />
+    <!-- Install, update and uninstall. -->
+    <PackageReference Include="Velopack" />
   </ItemGroup>
 
   <ItemGroup>
@@ -41,5 +46,8 @@
   <ItemGroup>
     <Content Include="..\..\..\App\EditorWeb\**" Link="EditorWeb\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\..\assets\logo.png" Link="Assets\logo.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The window and tray icon (also the exe's, ApplicationIcon). Removed first: WinUI's default items may list it. -->
+    <Content Remove="Assets\FlyPad.ico" />
+    <Content Include="Assets\FlyPad.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

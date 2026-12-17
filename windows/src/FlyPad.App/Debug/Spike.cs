@@ -168,7 +168,7 @@ internal sealed class Spike
 
         EditorHost host = _host!;
         var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        host.PageLoaded += () =>
+        host.PageLoaded += _ =>
         {
             Log("page loaded");
             loaded.TrySetResult();

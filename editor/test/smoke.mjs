@@ -418,11 +418,13 @@ const cases = [
       await page.click('.ProseMirror')
       await page.keyboard.press('Control+Tab')
       await page.keyboard.press('Alt+KeyZ')
+      await page.keyboard.press('Control+KeyS')
       await page.keyboard.press('KeyQ')
       const keys = await page.evaluate(() => window.__webviewSent.filter((m) => m.type === 'key'))
       const expected = [
         { type: 'key', key: 'tab', ctrl: true, shift: false, alt: false },
         { type: 'key', key: 'z', ctrl: false, shift: false, alt: true },
+        { type: 'key', key: 's', ctrl: true, shift: false, alt: false },
       ]
       assert(JSON.stringify(keys) === JSON.stringify(expected), `key messages: ${JSON.stringify(keys)}`)
       // AZERTY's Ctrl+Z (undo) sits on the physical W key: letters match by character, so it is not Ctrl+W.
@@ -432,6 +434,13 @@ const cases = [
         return window.__webviewSent.slice(before).filter((m) => m.type === 'key')
       })
       assert(azertyUndo.length === 0, `AZERTY Ctrl+Z was forwarded: ${JSON.stringify(azertyUndo)}`)
+      // BÉPO types é on the physical W key: a Latin letter is that letter, so Ctrl+é is not Ctrl+W.
+      const bepo = await page.evaluate(() => {
+        const before = window.__webviewSent.length
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'é', ctrlKey: true, cancelable: true }))
+        return window.__webviewSent.slice(before).filter((m) => m.type === 'key')
+      })
+      assert(bepo.length === 0, `BÉPO Ctrl+é was forwarded as a shortcut: ${JSON.stringify(bepo)}`)
     },
   },
   {

@@ -25,7 +25,7 @@ public sealed record EditorHeading(int Level, string Text);
 
 /// <summary>
 /// A host shortcut the page took before the editor (the host does not see keys while WebView2 has the focus):
-/// <c>t</c>, <c>w</c>, <c>tab</c>, <c>1</c>-<c>9</c> or <c>z</c> with its modifiers.
+/// <c>t</c>, <c>w</c>, <c>s</c>, <c>tab</c>, <c>1</c>-<c>9</c> or <c>z</c> with its modifiers.
 /// </summary>
 public sealed record EditorKey(string Key, bool Ctrl, bool Shift, bool Alt);
 
@@ -66,7 +66,7 @@ public sealed class EditorBridge(Action<string> postJson, TimeSpan timeout, bool
     /// <summary>A code block's copy button was clicked: the text for the clipboard.</summary>
     public event Action<string>? Copy;
 
-    /// <summary>Ctrl+T, Ctrl+Shift+T, Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9 or Alt+Z, pressed in the page.</summary>
+    /// <summary>Ctrl+T, Ctrl+Shift+T, Ctrl+W, Ctrl+S, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9 or Alt+Z, pressed in the page.</summary>
     public event Action<EditorKey>? Key;
 
     /// <summary>The page script that bridge-shim.js provides, to inject at document creation.</summary>
@@ -215,7 +215,7 @@ public sealed class EditorBridge(Action<string> postJson, TimeSpan timeout, bool
         bool allowed = key switch
         {
             "t" or "tab" => ctrl && !alt,
-            "w" or "1" or "2" or "3" or "4" or "5" or "6" or "7" or "8" or "9" => ctrl && !shift && !alt,
+            "w" or "s" or "1" or "2" or "3" or "4" or "5" or "6" or "7" or "8" or "9" => ctrl && !shift && !alt,
             "z" => alt && !ctrl && !shift,
             _ => false,
         };

@@ -77,12 +77,16 @@ public class EditorBridgeTests
 
         bridge.Receive("""{"type":"key","key":"tab","ctrl":true,"shift":false,"alt":false}""");
         bridge.Receive("""{"type":"key","key":"z","ctrl":false,"shift":false,"alt":true}""");
+        bridge.Receive("""{"type":"key","key":"s","ctrl":true,"shift":false,"alt":false}""");
         // Not a forwarded shortcut, a disallowed modifier, a non-boolean modifier: page script is untrusted.
         bridge.Receive("""{"type":"key","key":"q","ctrl":true,"shift":false,"alt":false}""");
         bridge.Receive("""{"type":"key","key":"t","ctrl":true,"shift":false,"alt":true}""");
         bridge.Receive("""{"type":"key","key":"w","ctrl":1,"shift":false,"alt":false}""");
+        bridge.Receive("""{"type":"key","key":"s","ctrl":true,"shift":true,"alt":false}""");
 
-        Assert.Equal([new EditorKey("tab", true, false, false), new EditorKey("z", false, false, true)], keys);
+        Assert.Equal(
+            [new EditorKey("tab", true, false, false), new EditorKey("z", false, false, true), new EditorKey("s", true, false, false)],
+            keys);
     }
 
     // payload: the raw JSON of the second argument, when the call has one.

@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The panel: the tab row, a hairline, the toolbar band (file path, TOC, WYSIWYG/Source, Wrap, Pin, More), a hairline
+     and the editor area. Only the layout and names are here: tab headers, menus, flyouts and every handler are built in
+     PanelWindow.xaml.cs. -->
+<Window
+    x:Class="FlyPad.Panel.PanelWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="Root" AllowDrop="True">
+        <Grid.Resources>
+            <ResourceDictionary>
+                <ResourceDictionary.ThemeDictionaries>
+                    <!-- The toolbar band: flush and darker than the tab row (Palette.toolbarFill on macOS). -->
+                    <ResourceDictionary x:Key="Default">
+                        <SolidColorBrush x:Key="PanelToolbarFill" Color="#59000000" />
+                    </ResourceDictionary>
+                    <ResourceDictionary x:Key="Light">
+                        <SolidColorBrush x:Key="PanelToolbarFill" Color="#0F000000" />
+                    </ResourceDictionary>
+                    <ResourceDictionary x:Key="HighContrast">
+                        <SolidColorBrush x:Key="PanelToolbarFill" Color="Transparent" />
+                    </ResourceDictionary>
+                </ResourceDictionary.ThemeDictionaries>
+            </ResourceDictionary>
+        </Grid.Resources>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TabView
+            x:Name="Tabs"
+            Grid.Row="0"
+            VerticalAlignment="Top"
+            IsAddTabButtonVisible="True"
+            CanReorderTabs="True"
+            CanDragTabs="False"
+            AllowDropTabs="True"
+            TabWidthMode="SizeToContent">
+            <TabView.TabStripFooter>
+                <Grid ColumnSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <!-- Shown while an update waits (Phase 7.3). -->
+                    <Button
+                        x:Name="UpdateButton"
+                        Grid.Column="0"
+                        Visibility="Collapsed"
+                        Padding="10,2,10,2"
+                        VerticalAlignment="Center"
+                        Background="{ThemeResource SystemFillColorSuccessBrush}"
+                        Foreground="White">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE896;" FontSize="12" />
+                            <TextBlock Text="Update" />
+                        </StackPanel>
+                    </Button>
+                    <!-- The empty tab-row space: it moves the window. -->
+                    <Grid x:Name="TabDragArea" Grid.Column="1" MinWidth="48" Background="Transparent" />
+                </Grid>
+            </TabView.TabStripFooter>
+        </TabView>
+
+        <!-- Files dragged over the tab row: the line where their tabs open. -->
+        <Canvas x:Name="DropLayer" Grid.Row="0" IsHitTestVisible="False">
+            <Rectangle
+                x:Name="DropLine"
+                Width="2"
+                Height="20"
+                RadiusX="1"
+                RadiusY="1"
+                Visibility="Collapsed"
+                Fill="{ThemeResource AccentFillColorDefaultBrush}" />
+        </Canvas>
+
+        <Rectangle Grid.Row="1" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+        <Grid
+            Grid.Row="2"
+            MinHeight="34"
+            Padding="10,3,6,3"
+            ColumnSpacing="4"
+            Background="{ThemeResource PanelToolbarFill}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+                x:Name="PathText"
+                Grid.Column="0"
+                VerticalAlignment="Center"
+                TextTrimming="CharacterEllipsis"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Button x:Name="TocButton" Grid.Column="1">
+                <FontIcon Glyph="&#xE8FD;" FontSize="14" />
+            </Button>
+            <StackPanel x:Name="ModeSwitch" Grid.Column="2" Orientation="Horizontal" Spacing="2">
+                <ToggleButton x:Name="WysiwygButton">
+                    <FontIcon Glyph="&#xE8A5;" FontSize="14" />
+                </ToggleButton>
+                <ToggleButton x:Name="SourceButton">
+                    <FontIcon Glyph="&#xE943;" FontSize="14" />
+                </ToggleButton>
+            </StackPanel>
+            <ToggleButton x:Name="WrapButton" Grid.Column="3">
+                <FontIcon Glyph="&#xE751;" FontSize="14" />
+            </ToggleButton>
+            <ToggleButton x:Name="PinButton" Grid.Column="4">
+                <FontIcon x:Name="PinIcon" Glyph="&#xE718;" FontSize="14" />
+            </ToggleButton>
+            <Button x:Name="MoreButton" Grid.Column="5">
+                <FontIcon Glyph="&#xE712;" FontSize="14" />
+            </Button>
+        </Grid>
+
+        <Rectangle Grid.Row="3" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+        <!-- The editor's WebView2 is inserted first by the code; the placeholder and Settings lie over it. -->
+        <Grid x:Name="EditorArea" Grid.Row="4" Background="{ThemeResource LayerFillColorDefaultBrush}">
+            <Grid x:Name="Placeholder" Visibility="Collapsed" Background="Transparent">
+                <ProgressRing x:Name="Spinner" Width="20" Height="20" IsActive="False" Opacity="0" />
+                <TextBlock
+                    x:Name="PlaceholderMessage"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    TextWrapping="Wrap"
+                    Visibility="Collapsed"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Grid>
+            <!-- The Settings tab (Phase 7 fills it). -->
+            <Grid x:Name="SettingsHost" Visibility="Collapsed" Padding="16">
+                <TextBlock Text="Settings" Style="{StaticResource SubtitleTextBlockStyle}" />
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>
