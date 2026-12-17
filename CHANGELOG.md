@@ -8,6 +8,7 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 - Drop files on the tab row to open them at that spot: a blue line shows where their tabs go.
 - The toolbar shows the active file's path on its left.
 - Right-click the floating button to quit FlyPad.
+- ⌘S on an untitled tab opens the save sheet (File > Save…).
 
 ### Changed
 - The floating button and the panel move anywhere on the screen, no longer only along the top or bottom edge. The panel opens next to the button, on the side with room.

@@ -240,6 +240,12 @@ final class PanelEditorModel {
         if let id = store.activeId { close(id) }
     }
 
+    /// ⌘S: the save sheet for an untitled tab. A file tab is saved as you type, so there is nothing to do.
+    func saveActive() {
+        guard let id = store.activeId, store.document(id)?.kind == .scratch else { return }
+        saveAs(id)
+    }
+
     var canReopenClosedTab: Bool { store.canReopenClosed }
 
     /// ⌘⇧T: the last closed tab back (`TabStore.reopenClosed`), after every close queued before it, so the tab just
@@ -732,7 +738,7 @@ final class PanelEditorModel {
 
     // MARK: Shortcuts
 
-    /// ⌘T, ⌘W, ⌘1-⌘9, ⌃Tab and ⌃⇧Tab while the panel is key. A local monitor sees them before the web view, so the
+    /// ⌘T, ⌘W, ⌘S, ⌘1-⌘9, ⌃Tab and ⌃⇧Tab while the panel is key. A local monitor sees them before the web view, so the
     /// page can never take them, and ⌘W never reaches the panel window.
     private func addKeyMonitor() {
         guard keyMonitor == nil else { return }
@@ -780,6 +786,7 @@ final class PanelEditorModel {
         switch character {
         case "t": newTab()
         case "w": closeActive()
+        case "s": saveActive()
         default:
             guard let number = Int(character), (1...9).contains(number) else { return false }
             select(number: number)
@@ -787,12 +794,12 @@ final class PanelEditorModel {
         return true
     }
 
-    /// ⌃Tab, ⌃⇧Tab, ⌘T, ⌘⇧T, ⌘W or ⌘1-⌘9.
+    /// ⌃Tab, ⌃⇧Tab, ⌘T, ⌘⇧T, ⌘W, ⌘S or ⌘1-⌘9.
     private static func isTabShortcut(_ key: TabKey) -> Bool {
         if key.keyCode == 48 { return key.modifiers == .control || key.modifiers == [.control, .shift] }
         if key.modifiers == [.command, .shift] { return key.character == "t" }
         guard key.modifiers == .command, let character = key.character else { return false }
-        return character == "t" || character == "w" || Int(character).map { (1...9).contains($0) } == true
+        return character == "t" || character == "w" || character == "s" || Int(character).map { (1...9).contains($0) } == true
     }
 
     /// The Settings tab's hotkey recorder has the keyboard (it records while it is first responder, through its field
