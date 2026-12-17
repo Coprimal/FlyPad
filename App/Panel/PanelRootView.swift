@@ -838,7 +838,7 @@ struct PanelRootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TabBarView(model: model, onResetSize: onResetSize, onMinimize: onMinimize)
+            TabBarView(model: model, updater: updater, onResetSize: onResetSize, onMinimize: onMinimize)
                 .padding(Self.tabRowInsets)
                 // The row's insets. Behind the row, never a gesture on it: that one would take a double-click on a
                 // tab from the tab's button.
@@ -882,8 +882,7 @@ struct PanelRootView: View {
     }
 
     /// Left: the active file's path ("~/…" under the home folder; none for an untitled tab or Settings). Right-aligned:
-    /// Update (while one waits), the table of contents (Markdown), the view switch (Markdown), Wrap, and "⋯" with the
-    /// active tab's menu.
+    /// the table of contents (Markdown), the view switch (Markdown), Wrap, and "⋯" with the active tab's menu.
     private var toolbar: some View {
         HStack(spacing: 6) {
             if let path = model.store.activeDocument?.path {
@@ -895,20 +894,6 @@ struct PanelRootView: View {
                     .help(path)
             }
             Spacer(minLength: 0)
-            // While an update waits: the same `availableUpdateVersion` as the menu bar badge, so both show together.
-            if let version = updater.availableUpdateVersion {
-                Button(action: updater.checkForUpdates) {
-                    Label {
-                        Text("Update")
-                    } icon: {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .foregroundStyle(Color(nsColor: .systemGreen))
-                    }
-                    .font(.callout)
-                }
-                .buttonStyle(RaisedButtonStyle(height: 24, horizontalPadding: 10))
-                .help("Install FlyPad \(version)")
-            }
             // Markdown tabs only.
             if let mode = model.activeMode {
                 TOCButton(model: model)

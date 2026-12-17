@@ -1,5 +1,5 @@
-// The panel's tab bar: one capsule per tab (title, close button or pin mark, right-click menu), New Tab, Minimize
-// (hides the panel) and Pin.
+// The panel's tab bar: one capsule per tab (title, close button or pin mark, right-click menu), Update (while one
+// waits), New Tab, Minimize (hides the panel) and Pin.
 import SwiftUI
 
 /// The tabs in order, scrolling sideways when they do not fit; the active one stays in view. A click selects a tab at
@@ -8,6 +8,7 @@ import SwiftUI
 /// a drag on a tab (reorder) from one on the row (move the panel).
 struct TabBarView: View {
     let model: PanelEditorModel
+    let updater: Updater
     let onResetSize: () -> Void
     /// Hides the panel (its tabs stay as they are).
     let onMinimize: () -> Void
@@ -70,6 +71,16 @@ struct TabBarView: View {
                     guard let id else { return }
                     withAnimation(reduceMotion ? nil : Motion.standard) { proxy.scrollTo(id) }
                 }
+            }
+            // While an update waits: the same `availableUpdateVersion` as the menu bar badge, so both show together.
+            if let version = updater.availableUpdateVersion {
+                Button(action: updater.checkForUpdates) {
+                    Label("Update", systemImage: "arrow.down")
+                        .font(.callout.weight(.medium))
+                }
+                .buttonStyle(RaisedButtonStyle(height: 24, horizontalPadding: 10, tint: Color(nsColor: .systemGreen)))
+                .fixedSize()
+                .help("Install FlyPad \(version)")
             }
             ToolbarToggle(systemImage: "plus", help: "New Tab (⌘T)", isOn: false, shortcut: nil) { model.newTab() }
             ToolbarToggle(systemImage: "minus", help: "Minimize Panel", isOn: false, shortcut: nil) { onMinimize() }
