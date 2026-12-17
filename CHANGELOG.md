@@ -4,6 +4,8 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+
 ### Added
 - Drop files on the tab row to open them at that spot: a blue line shows where their tabs go.
 - The toolbar shows the active file's path on its left.
