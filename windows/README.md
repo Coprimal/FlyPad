@@ -32,7 +32,7 @@ The editor smoke test (`cd editor && npm run smoke`) runs every case in WebKit (
 
 ## Local build in the Windows VM
 
-The maintainer builds and tests the app in the Windows VM (Windows 11, ARM64) with `scripts/vm-build.sh`, run on the Mac. This README names the VM only by its role. Its VMPal name is in the maintainer's global CLAUDE.md ("The VMs") and is the script's default; `FLYPAD_WIN_VM=<name>` overrides it, and `FLYPAD_WIN_LOCK=<path>` names the lock file when a second Windows VM is used beside the one `~/.vmpal-locks/windows.lock` covers. The VM needs the .NET SDK 10.0.402 installed machine-wide.
+The maintainer builds and tests the app in the Windows VM (Windows 11, ARM64) with `scripts/vm-build.sh`, run on the Mac. This README names the VM only by its role. Its VMPal name is in the maintainer's global CLAUDE.md ("The VMs") and is the script's default; `FLYPAD_WIN_VM=<name>` overrides it, and `FLYPAD_WIN_LOCK=<path>` overrides its lock file (by default `~/.vmpal-locks/windows.lock` for the first Windows VM, `~/.vmpal-locks/windows-<VM name>.lock` for any other). The VM needs the .NET SDK 10.0.402 installed machine-wide.
 
 ```sh
 windows/scripts/vm-build.sh                                 # Debug app, arm64
@@ -59,7 +59,7 @@ Folders in the VM. Everything is on `C:`, never on `Z:`:
 | `C:\Build\FlyPad\app\<arch>` | The published app (`FlyPad.exe`), checked for its PE machine type, its `*.pri` file and `EditorWeb\editor.html`. |
 | `C:\FlyPadQA` | Manual-test fixtures. |
 
-**Lock contract.** Other sessions and projects share the VM, so every run holds the Windows lock `~/.vmpal-locks/windows.lock` on the Mac:
+**Lock contract.** Other sessions and projects share the VM, so every run holds the VM's lock on the Mac: `~/.vmpal-locks/windows.lock` for the first Windows VM, `~/.vmpal-locks/windows-<VM name>.lock` for any other, or the file `FLYPAD_WIN_LOCK` names:
 
 - **Standalone** (no `FLYPAD_LOCK_SESSION`): the lock must be absent. The script takes it. On exit, it stops the VM if it started it, then removes the lock.
 - **Orchestrated** (`FLYPAD_LOCK_SESSION=<session>`): the caller already holds the lock (`project=FlyPad`, `session=<session>`). The script reuses it. It never deletes the lock and never stops the VM; it only appends `started_vm=` when it starts the VM. `-Launch` needs this mode.

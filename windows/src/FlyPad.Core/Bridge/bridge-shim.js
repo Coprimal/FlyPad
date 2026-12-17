@@ -19,6 +19,7 @@
 
   const webview = () => window.chrome && window.chrome.webview
   if (!webview()) return
+  window.__flypadCtrlOpensLinks = true // editor/src/main.ts: Ctrl-click opens links (macOS keeps Cmd-click only)
 
   const webkit = (window.webkit = window.webkit || {})
   const handlers = (webkit.messageHandlers = webkit.messageHandlers || {})

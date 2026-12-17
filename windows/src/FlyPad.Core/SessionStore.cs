@@ -140,7 +140,7 @@ public sealed class SessionStore(string baseDirectory)
     internal static string UuidString(Guid id) => id.ToString("D").ToUpperInvariant();
 
     /// <summary>Writes a temp file next to <paramref name="path"/>, then puts it in its place.</summary>
-    private static void WriteAtomic(string path, byte[] data)
+    internal static void WriteAtomic(string path, byte[] data)
     {
         var temp = $"{path}.{Guid.NewGuid():N}.tmp";
         try

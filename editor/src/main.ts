@@ -82,6 +82,8 @@ declare global {
   interface Window {
     flypad: FlyPadBridge
     __flypadOutbox?: Message[]
+    /** Set by the Windows bridge shim: Ctrl-click opens links, as Cmd-click does on macOS. */
+    __flypadCtrlOpensLinks?: boolean
     webkit?: { messageHandlers?: { flypad?: { postMessage(message: Message): void } } }
   }
 }
@@ -511,8 +513,9 @@ document.addEventListener(
     const link = target.closest('a[href]')
     if (link) {
       event.preventDefault()
-      // In the text a plain click places the caret; Cmd-click opens.
-      if (isEditable(link) && !event.metaKey) return
+      // In the text a plain click places the caret; Cmd-click opens, and Ctrl-click where the host's shim allows it
+      // (Windows). On macOS Ctrl-click is the context menu, and WebKit may still fire a click with ctrlKey after it.
+      if (isEditable(link) && !(event.metaKey || (event.ctrlKey && window.__flypadCtrlOpensLinks))) return
       post({ type: 'openLink', url: link.getAttribute('href') })
       return
     }

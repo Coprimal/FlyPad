@@ -434,6 +434,42 @@ const cases = [
       assert(azertyUndo.length === 0, `AZERTY Ctrl+Z was forwarded: ${JSON.stringify(azertyUndo)}`)
     },
   },
+  {
+    name: 'Ctrl-click on a link in the text posts openLink through the shim; a plain click does not',
+    engines: ['chromium'],
+    async beforeLoad(page) {
+      await page.addInitScript(fakeWebView)
+      await page.addInitScript({ path: shimPath })
+    },
+    async run(page) {
+      await open(page, 't', markdownTab('[x](https://example.com)\n'))
+      const link = page.locator('.ProseMirror a[href]')
+      await link.waitFor({ timeout: 5000 })
+      const openLinks = () => page.evaluate(() => window.__webviewSent.filter((m) => m.type === 'openLink'))
+      await link.click()
+      assert((await openLinks()).length === 0, `a plain click posted openLink: ${JSON.stringify(await openLinks())}`)
+      // A dispatched click: Chromium on a macOS host turns a real Ctrl-click into a context menu with no click,
+      // while WebView2 on Windows fires the click.
+      await link.dispatchEvent('click', { ctrlKey: true, button: 0 })
+      const sent = await openLinks()
+      assert(sent.length === 1 && sent[0].url === 'https://example.com', `openLink: ${JSON.stringify(sent)}`)
+    },
+  },
+  {
+    name: 'Ctrl-click on a link in the text does not post openLink without the Windows shim (macOS context menu)',
+    engines: ['webkit'],
+    async run(page) {
+      await open(page, 't', markdownTab('[x](https://example.com)\n'))
+      const link = page.locator('.ProseMirror a[href]')
+      await link.waitFor({ timeout: 5000 })
+      // WebKit fires contextmenu and then a click with ctrlKey for this press.
+      await link.click({ modifiers: ['Control'] })
+      assert((await outbox(page, 'openLink')).length === 0, `Ctrl-click posted openLink: ${JSON.stringify(await outbox(page, 'openLink'))}`)
+      await link.click({ modifiers: ['Meta'] })
+      const sent = await outbox(page, 'openLink')
+      assert(sent.length === 1 && sent[0].url === 'https://example.com', `Cmd-click openLink: ${JSON.stringify(sent)}`)
+    },
+  },
 ]
 
 // Chromium runs as the full Chrome for Testing build (channel 'chromium'): the default headless shell's GPU process

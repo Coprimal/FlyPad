@@ -9,7 +9,7 @@
 #   windows/scripts/vm-build.sh -Configuration Release
 #   FLYPAD_LOCK_SESSION=<session> windows/scripts/vm-build.sh -Launch   # build, then start the app in the VM
 #
-# Takes the Windows OS lock (~/.vmpal-locks/windows.lock) first, then checks that the VM is ready (its SSD mounted,
+# Takes the VM's lock (see "Lock" below) first, then checks that the VM is ready (its SSD mounted,
 # VMPal Tools connected, no agent or mask on it), starting it when it is stopped or suspended. Then mirrors
 # the windows/ sources (tracked and untracked, not ignored) plus the files the App project links from outside
 # windows/ (App/EditorWeb/, assets/logo.png) to ~/Downloads/FlyPadBuild-src, the VM's Z:\Downloads\FlyPadBuild-src,
@@ -22,7 +22,8 @@
 # this script reuses it and never deletes it or stops the VM (it only appends started_vm= when it starts the VM).
 # Without it, the lock must be absent: this script takes it and, on exit, stops the VM if it started it and
 # removes the lock. -Launch needs FLYPAD_LOCK_SESSION (the launched app keeps the VM in use after this script).
-# FLYPAD_WIN_LOCK=<path> names another lock file, for a second Windows VM used beside the one the OS lock covers.
+# Each Windows VM has its own lock file (global CLAUDE.md "The VMs"): ~/.vmpal-locks/windows.lock for WinVM1 (any
+# case), ~/.vmpal-locks/windows-<VM>.lock for every other VM; FLYPAD_WIN_LOCK=<path> names another one.
 #
 # Exit status: 0 success; 75 the Windows VM is not available now (the lock is held by someone else, or the VM is
 # busy: an agent or a mask on it, another build running in it), wait and re-run; 3 lock contract misuse; 2 bad
@@ -38,7 +39,13 @@ else
   VMPAL=('/Applications/VMPal.app/Contents/Helpers/VMPalMachine.app/Contents/MacOS/VMPalMachine' --cli)
 fi
 
-lock="${FLYPAD_WIN_LOCK:-$HOME/.vmpal-locks/windows.lock}"
+# The lock names come from the global CLAUDE.md "The VMs": the first Windows VM's is windows.lock, every other one's
+# windows-<VM>.lock.
+case "$(printf '%s' "$VM" | tr '[:upper:]' '[:lower:]')" in
+  winvm1) default_lock="$HOME/.vmpal-locks/windows.lock" ;;
+  *) default_lock="$HOME/.vmpal-locks/windows-$VM.lock" ;;
+esac
+lock="${FLYPAD_WIN_LOCK:-$default_lock}"
 session="${FLYPAD_LOCK_SESSION:-}"
 lock_taken=0 # 1 once this process created the lock (standalone run)
 started=0    # 1 once this process asked VMPal to start the VM
