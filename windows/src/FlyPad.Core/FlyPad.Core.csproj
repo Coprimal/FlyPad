@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Portable: no Windows API, so it builds and tests on the Mac (and the Linux port references it). -->
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>FlyPad.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Injected by the App into the editor page at document creation (EditorBridge.ReadShimScript). -->
+    <EmbeddedResource Include="Bridge/bridge-shim.js" LogicalName="FlyPad.Core.Bridge.bridge-shim.js" />
+  </ItemGroup>
+</Project>

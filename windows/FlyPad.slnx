@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FlyPad.Core/FlyPad.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FlyPad.Core.Tests/FlyPad.Core.Tests.csproj" />
+  </Folder>
+</Solution>
