@@ -9,6 +9,10 @@ A floating scratchpad for code and Markdown, always one click away on macOS.
 [![Download](https://img.shields.io/badge/Download-macOS-black?style=for-the-badge&logo=apple)](https://github.com/Coprimal/FlyPad/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
+<img src="website/poster.gif" width="800" alt="FlyPad opening over a full-size Safari window: a click on the floating button shows the panel, a quick checklist and a code block are typed in, and a second click hides it">
+
+<sub>The background is blurred and dimmed in this demo to keep the focus on FlyPad. On your Mac, the windows behind it stay as they are.</sub>
+
 </div>
 
 > FlyPad is in early development: there is no release yet.
