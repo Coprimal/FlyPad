@@ -414,6 +414,24 @@ const cases = [
       const sent = await page.evaluate(() => window.__webviewSent)
       assert(sent.some((m) => m.type === 'ready' && m.tabId === 't'), `no ready through the shim: ${JSON.stringify(sent)}`)
       assert(((await outbox(page)) ?? []).length === 0, 'messages went to __flypadOutbox, not the shim')
+      // Host shortcuts typed in the editor reach the host as {type: 'key'}; a plain letter is not forwarded.
+      await page.click('.ProseMirror')
+      await page.keyboard.press('Control+Tab')
+      await page.keyboard.press('Alt+KeyZ')
+      await page.keyboard.press('KeyQ')
+      const keys = await page.evaluate(() => window.__webviewSent.filter((m) => m.type === 'key'))
+      const expected = [
+        { type: 'key', key: 'tab', ctrl: true, shift: false, alt: false },
+        { type: 'key', key: 'z', ctrl: false, shift: false, alt: true },
+      ]
+      assert(JSON.stringify(keys) === JSON.stringify(expected), `key messages: ${JSON.stringify(keys)}`)
+      // AZERTY's Ctrl+Z (undo) sits on the physical W key: letters match by character, so it is not Ctrl+W.
+      const azertyUndo = await page.evaluate(() => {
+        const before = window.__webviewSent.length
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'z', ctrlKey: true, cancelable: true }))
+        return window.__webviewSent.slice(before).filter((m) => m.type === 'key')
+      })
+      assert(azertyUndo.length === 0, `AZERTY Ctrl+Z was forwarded: ${JSON.stringify(azertyUndo)}`)
     },
   },
 ]

@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <!-- Windows 10 1809 and later. -->
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <!-- Unpackaged: no MSIX. MSIX tooling stays on only to generate resources.pri. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <SelfContained>true</SelfContained>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <AssemblyName>FlyPad</AssemblyName>
+    <RootNamespace>FlyPad</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- CsWin32 (NativeMethods.txt) generates unsafe code. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Never PublishTrimmed or NativeAOT: CsWin32 classic COM interop breaks under trimming and AOT. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- WASDK component packages, not the metapackage (see Directory.Packages.props). -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.Base" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.DWrite" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" />
+    <PackageReference Include="Microsoft.Web.WebView2" />
+    <PackageReference Include="Microsoft.Windows.CsWin32" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FlyPad.Core\FlyPad.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Unpackaged: files the app loads from disk are copied next to FlyPad.exe. The editor bundle is the macOS app's
+       App/EditorWeb, unchanged (vm-build.sh mirrors these paths into the VM too). -->
+  <ItemGroup>
+    <Content Include="..\..\..\App\EditorWeb\**" Link="EditorWeb\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\assets\logo.png" Link="Assets\logo.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

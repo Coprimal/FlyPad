@@ -5,6 +5,13 @@
 // Host -> page: the host posts `{type: '__call', id, name, args}`; the shim calls `window.flypad[name](...args)` for
 // allow-listed names only, awaits the result and posts `{type: '__reply', id, ok: true, value}` or
 // `{type: '__reply', id, ok: false, error}`. No string from the host is ever evaluated.
+// Host shortcuts: while WebView2 has the focus, the XAML host never sees its keys. The shim takes exactly Ctrl+T,
+// Ctrl+Shift+T, Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1..Ctrl+9 and Alt+Z in a capture-phase `keydown` (before the
+// editor; not while composing, and not the auto-repeats of T and W) and posts
+// `{type: 'key', key: 't'|'w'|'tab'|'1'..'9'|'z', ctrl, shift, alt}`. Every other key is left to the page.
+// Letters match by the character typed (`event.key`), as on macOS, so they follow AZERTY, QWERTZ and Dvorak;
+// `event.code` stands in only when the key types no a-z letter (Cyrillic, Greek, Hebrew...). Digits and Tab match by
+// `event.code` (AZERTY types its digits with Shift).
 ;(() => {
   'use strict'
   if (window.top !== window || window.__flypadShim) return
@@ -16,6 +23,35 @@
   const webkit = (window.webkit = window.webkit || {})
   const handlers = (webkit.messageHandlers = webkit.messageHandlers || {})
   if (!handlers.flypad) handlers.flypad = { postMessage: (message) => webview().postMessage(message) }
+
+  // The letter a keydown means, lowercase: the one typed, else (no a-z letter) the one on the physical key.
+  const letter = ({ key, code }) => {
+    if (/^[a-z]$/i.test(key)) return key.toLowerCase()
+    const physical = /^Key([A-Z])$/.exec(code)
+    return physical ? physical[1].toLowerCase() : null
+  }
+
+  // The host shortcut a keydown is, or null. Exact modifier sets: Ctrl+Alt (AltGr) and Meta never match.
+  const shortcut = (event) => {
+    if (event.metaKey || event.isComposing) return null
+    const { code, ctrlKey: ctrl, shiftKey: shift, altKey: alt } = event
+    if (code === 'Tab') return ctrl && !alt ? 'tab' : null
+    const digit = /^Digit([1-9])$/.exec(code)
+    if (digit) return ctrl && !shift && !alt ? digit[1] : null
+    const char = letter(event)
+    if (char === 't') return ctrl && !alt && !event.repeat ? 't' : null
+    if (char === 'w') return ctrl && !shift && !alt && !event.repeat ? 'w' : null
+    if (char === 'z') return alt && !ctrl && !shift ? 'z' : null
+    return null
+  }
+
+  window.addEventListener('keydown', (event) => {
+    const key = shortcut(event)
+    if (!key) return
+    event.preventDefault()
+    event.stopPropagation()
+    webview().postMessage({ type: 'key', key, ctrl: event.ctrlKey, shift: event.shiftKey, alt: event.altKey })
+  }, true)
 
   // debugInsert exists on window.flypad only once an `open` passed `debug` (Debug builds).
   const ALLOWED = new Set([
