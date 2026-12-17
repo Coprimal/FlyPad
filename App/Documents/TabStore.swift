@@ -634,37 +634,10 @@ final class TabStore {
         updateTitle(at: tabs.count - 1)
     }
 
-    /// An untitled tab's title: its custom one (Rename), else from its text, else "Untitled N".
+    /// An untitled tab's title: its custom one (Rename), else "Untitled N", whatever its text.
     private func updateTitle(at index: Int) {
         let id = tabs[index].id
-        let title = tabs[index].customTitle ?? Self.title(fromMarkdown: texts[id] ?? "")
-            ?? "Untitled \(untitledNumbers[id] ?? 1)"
+        let title = tabs[index].customTitle ?? "Untitled \(untitledNumbers[id] ?? 1)"
         if tabs[index].title != title { tabs[index].title = title }
-    }
-
-    /// The first ATX heading's text, else the first non-blank line, at most 40 characters; nil when there is none.
-    nonisolated static func title(fromMarkdown text: String) -> String? {
-        var firstLine: String?
-        var heading: String?
-        text.enumerateLines { line, stop in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty else { return }
-            if trimmed.hasPrefix("#") {
-                let marks = trimmed.prefix { $0 == "#" }
-                let rest = trimmed.dropFirst(marks.count)
-                if marks.count <= 6, rest.isEmpty || rest.first == " " {
-                    let words = rest.trimmingCharacters(in: .whitespaces)
-                        .replacing(/\s+#+$/, with: "")
-                    if !words.isEmpty {
-                        heading = words
-                        stop = true
-                        return
-                    }
-                }
-            }
-            if firstLine == nil { firstLine = trimmed }
-        }
-        guard let title = heading ?? firstLine else { return nil }
-        return title.count > 40 ? String(title.prefix(40)) + "…" : title
     }
 }

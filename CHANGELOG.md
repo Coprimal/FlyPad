@@ -15,6 +15,7 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 - Quotes are indented less.
 - A tab whose last save failed shows an orange dot in place of its close button, instead of "Not saved".
 - The tab of a missing file has its name struck through, instead of "Missing".
+- Untitled tabs are named "Untitled 1", "Untitled 2", … instead of taking their first line as title. Rename still names them.
 
 ### Removed
 - The formatting toolbar that showed over selected text.

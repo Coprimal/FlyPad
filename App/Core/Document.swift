@@ -40,7 +40,7 @@ struct Document: Identifiable, Equatable, Codable, Sendable {
     var state: State = .ok
     /// Pinned tabs sit first in the tab bar and cannot be closed from the UI.
     var pinned = false
-    /// An untitled tab's title set with Rename; nil: the automatic title (first heading or line, else "Untitled N").
+    /// An untitled tab's title set with Rename; nil: "Untitled N".
     var customTitle: String?
 
     init(id: UUID = UUID(), kind: Kind, path: String? = nil, mode: Mode? = nil, title: String = "",
