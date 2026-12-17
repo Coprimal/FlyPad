@@ -70,6 +70,23 @@ function countPageListeners() {
 
 const cases = [
   {
+    name: 'the language list stays inside the page (right-aligned, short, above the chip near the bottom)',
+    async run(page) {
+      await page.setViewportSize({ width: 500, height: 340 })
+      const text = [...Array.from({ length: 6 }, (_, i) => `Line ${i}\n`), '```', 'x', '```', ''].join('\n')
+      await open(page, 't', markdownTab(text))
+      await page.waitForSelector('.milkdown-code-block .language-button')
+      const before = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])
+      await page.hover('.milkdown-code-block')
+      await page.click('.milkdown-code-block .language-button')
+      await page.waitForSelector('.language-list')
+      await page.waitForTimeout(200)
+      const after = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])
+      assert(JSON.stringify(before) === JSON.stringify(after), `page size ${JSON.stringify(before)} → ${JSON.stringify(after)}`)
+      await page.keyboard.press('Escape')
+    },
+  },
+  {
     name: 'headings lists the table of contents and scrollToHeading moves the caret (WYSIWYG and Source)',
     async run(page) {
       const text = ['# One', '', 'text', '', '```md', '# not a heading', '```', '', '## Two', '', '### Three ###', ''].join('\n')

@@ -220,10 +220,17 @@ body {
   margin-right: 58px;
 }
 
-/* The language list opens under the tools. */
+/* The language list opens under the tools, right-aligned with the block: Crepe puts it at the chip's
+ * left (inline `left`), so near the right edge it overflowed the page sideways. Its list is short and
+ * scrolls, so it never stretches the page downwards either. */
 #editor .milkdown .milkdown-code-block .language-picker {
-  top: 34px;
+  left: auto !important;
   right: 12px;
+}
+
+#editor .milkdown .milkdown-code-block .language-list {
+  height: auto;
+  max-height: min(240px, 40vh);
 }
 
 #editor .milkdown .milkdown-code-block > .flypad-wrap-button {

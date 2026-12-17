@@ -445,6 +445,35 @@ window.flypad = bridge
 
 const isEditable = (element: Element) => element.closest('[contenteditable="true"]') != null
 
+// A code block's language list: Crepe opens it under the language chip with no room check, so near the
+// page's bottom it ran past the window and made the whole page scroll. Once it is placed (two frames
+// after the click), it moves above the chip when it overflows below and there is more room above.
+// `top` is relative to the list's offset parent (the block's floating tools).
+const LIST_GAP = 6
+document.addEventListener(
+  'click',
+  (event) => {
+    const chip = event.target instanceof Element ? event.target.closest('.milkdown-code-block .language-button') : null
+    if (!chip) return
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const picker = chip.closest('.tools')?.querySelector<HTMLElement>('.language-picker')
+        const list = picker?.querySelector('.list-wrapper')
+        const parent = picker?.offsetParent
+        if (!picker || !list || !parent) return
+        const chipRect = chip.getBoundingClientRect()
+        const listRect = list.getBoundingClientRect()
+        const roomBelow = window.innerHeight - chipRect.bottom
+        if (listRect.bottom <= window.innerHeight || chipRect.top <= roomBelow) return
+        const pickerPadding = listRect.top - picker.getBoundingClientRect().top
+        const top = chipRect.top - LIST_GAP - listRect.height - pickerPadding - parent.getBoundingClientRect().top
+        picker.style.top = `${top}px`
+      }),
+    )
+  },
+  true,
+)
+
 // Esc posts `escape` unless an editor menu, picker or tooltip used it:
 // - The slash and block menus close on Esc from a window capture listener added when they show, so
 //   later than this one: whether one is open is read here, before they run.
