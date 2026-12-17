@@ -49,6 +49,22 @@ final class EditorPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// Never below `.floating`: when an app-modal alert ends (the shortcut recorder's "already used" alert), AppKit
+    /// puts the panel back at the normal level, under other apps' windows.
+    override var level: NSWindow.Level {
+        get { super.level }
+        set {
+            if newValue.rawValue < NSWindow.Level.floating.rawValue {
+                #if DEBUG
+                Log.panel.notice("panel level kept floating asked=\(newValue.rawValue)")
+                #endif
+                super.level = .floating
+            } else {
+                super.level = newValue
+            }
+        }
+    }
+
     /// Shows `content` over the window glass, filling the panel (title strip included).
     func setContent<Content: View>(_ content: Content) {
         let root = ZStack {
