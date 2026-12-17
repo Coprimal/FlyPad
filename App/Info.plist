@@ -7,9 +7,9 @@
 	<string>AppIcon</string>
 	<key>SUFeedURL</key>
 	<string>https://flypad.coprimal.dev/appcast.xml</string>
-	<!-- Empty until the release setup: the updater stays off while it is empty. -->
+	<!-- Sparkle EdDSA public key (Keychain account FlyPad); the updater stays off while it is empty. -->
 	<key>SUPublicEDKey</key>
-	<string></string>
+	<string>nLDmYcjYLZKFo3SdomQFIQoR74dIDkPKU66G+hMFRfc=</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUVerifyUpdateBeforeExtraction</key>
