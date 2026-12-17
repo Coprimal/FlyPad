@@ -13,6 +13,7 @@ import './style.css'
 import { EditorView } from '@codemirror/view'
 import { setCodeMirrorTheme } from '@milkdown/crepe/feature/code-mirror'
 import { editorViewCtx } from '@milkdown/kit/core'
+import { TextSelection } from '@milkdown/kit/prose/state'
 import { setMarkdown } from '@milkdown/kit/utils'
 import { codeTheme, createCodeEditor, type CodeEditor } from './code'
 import { createMarkdownEditor, FLYPAD_ORIGIN, type MarkdownEditor } from './markdown'
@@ -199,6 +200,70 @@ function editorView(tab: Tab): { focus(): void } | null {
   return editor.type === 'crepe' ? editor.markdown.crepe.editor.ctx.get(editorViewCtx) : editor.code.view
 }
 
+/// One heading of a Markdown tab, for the panel's table of contents.
+interface Heading {
+  level: number
+  text: string
+}
+
+/// A heading and where it is: a ProseMirror position (WYSIWYG) or a CodeMirror line start (Source).
+type HeadingAt = Heading & { pos: number }
+
+/// The tab's headings in document order. WYSIWYG: the document's heading nodes (ATX and setext).
+/// Source: ATX headings outside fenced code blocks. None for code tabs or a tab without an editor.
+function headingsOf(tab: Tab): HeadingAt[] {
+  const editor = tab.editor
+  if (!editor || tab.kind !== 'markdown') return []
+  const found: HeadingAt[] = []
+  if (editor.type === 'crepe') {
+    const view = editor.markdown.crepe.editor.ctx.get(editorViewCtx)
+    view.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'heading') {
+        found.push({ level: Number(node.attrs.level) || 1, text: node.textContent.trim(), pos })
+        return false
+      }
+      return true
+    })
+    return found
+  }
+  const doc = editor.code.view.state.doc
+  let fence: string | null = null
+  for (let number = 1; number <= doc.lines; number++) {
+    const line = doc.line(number)
+    const opener = /^ {0,3}(`{3,}|~{3,})/.exec(line.text)
+    if (opener) {
+      if (fence == null) fence = opener[1][0]
+      else if (opener[1][0] === fence) fence = null
+      continue
+    }
+    if (fence != null) continue
+    const match = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(line.text)
+    if (match) found.push({ level: match[1].length, text: (match[2] ?? '').trim(), pos: line.from })
+  }
+  return found
+}
+
+/// Puts the caret at the start of the tab's `index`-th heading and scrolls it to the top of the page.
+function scrollToHeading(tab: Tab, index: number): boolean {
+  const heading = headingsOf(tab)[index]
+  const editor = tab.editor
+  if (!heading || !editor) return false
+  const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (editor.type === 'crepe') {
+    const view = editor.markdown.crepe.editor.ctx.get(editorViewCtx)
+    const selection = TextSelection.near(view.state.doc.resolve(heading.pos + 1))
+    view.dispatch(view.state.tr.setSelection(selection))
+    view.focus()
+    const element = view.nodeDOM(heading.pos)
+    if (element instanceof HTMLElement) element.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' })
+    return true
+  }
+  const view = editor.code.view
+  view.dispatch({ selection: { anchor: heading.pos }, effects: EditorView.scrollIntoView(heading.pos, { y: 'start', yMargin: 12 }) })
+  view.focus()
+  return true
+}
+
 /// Inserts text at the cursor as a user edit. Debug builds only (installed by `open` with `debug`).
 function debugInsert(tabId: string, text: string): boolean {
   const editor = tabs.get(tabId)?.editor
@@ -351,6 +416,22 @@ const bridge = {
     return serial(() => {
       const tab = activeId == null ? undefined : tabs.get(activeId)
       if (tab) editorView(tab)?.focus()
+    })
+  },
+
+  /// The tab's headings (level, text) for the table of contents; empty for code tabs.
+  headings(tabId: string): Promise<Heading[]> {
+    return serial(() => {
+      const tab = tabs.get(tabId)
+      return tab ? headingsOf(tab).map(({ level, text }) => ({ level, text })) : []
+    })
+  },
+
+  /// Moves the caret to the tab's `index`-th heading (as `headings` lists them) and scrolls to it.
+  scrollToHeading(tabId: string, index: number): Promise<boolean> {
+    return serial(() => {
+      const tab = tabs.get(tabId)
+      return tab ? scrollToHeading(tab, index) : false
     })
   },
 }

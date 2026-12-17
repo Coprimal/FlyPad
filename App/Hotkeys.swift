@@ -2,9 +2,9 @@
 import KeyboardShortcuts
 
 extension KeyboardShortcuts.Name {
-    /// ⌥Space until the user records another one in Settings. KeyboardShortcuts stores it in UserDefaults
+    /// ⌃⇧Space until the user records another one in Settings. KeyboardShortcuts stores it in UserDefaults
     /// (`KeyboardShortcuts_togglePanel`) the first time the name is used.
-    static let togglePanel = Self("togglePanel", initial: .init(.space, modifiers: [.option]))
+    static let togglePanel = Self("togglePanel", initial: .init(.space, modifiers: [.control, .shift]))
 }
 
 /// Registers `togglePanel`. KeyboardShortcuts has no public failure callback; when Carbon refuses the registration
@@ -14,7 +14,7 @@ enum Hotkeys {
     /// `onToggle` runs on key down, like a click on the floating button.
     static func register(onToggle: @escaping () -> Void) {
         #if DEBUG
-        // Before `.togglePanel` is touched: host checks neither grab ⌥Space nor write its default.
+        // Before `.togglePanel` is touched: host checks neither grab ⌃⇧Space nor write its default.
         if DebugOptions.noHotkey {
             Log.hotkey.notice("hotkey skipped reason=FlyPadNoHotkey")
             return

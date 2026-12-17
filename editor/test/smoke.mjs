@@ -70,6 +70,32 @@ function countPageListeners() {
 
 const cases = [
   {
+    name: 'headings lists the table of contents and scrollToHeading moves the caret (WYSIWYG and Source)',
+    async run(page) {
+      const text = ['# One', '', 'text', '', '```md', '# not a heading', '```', '', '## Two', '', '### Three ###', ''].join('\n')
+      await open(page, 't', markdownTab(text))
+      const expected = JSON.stringify([{ level: 1, text: 'One' }, { level: 2, text: 'Two' }, { level: 3, text: 'Three' }])
+      let headings = await page.evaluate(() => window.flypad.headings('t'))
+      assert(JSON.stringify(headings) === expected, `wysiwyg headings: ${JSON.stringify(headings)}`)
+      assert(await page.evaluate(() => window.flypad.scrollToHeading('t', 2)), 'wysiwyg scroll')
+      const caretIn = await page.evaluate(() => window.getSelection()?.anchorNode?.parentElement?.closest('h3') != null)
+      assert(caretIn, 'wysiwyg caret not in the third heading')
+      assert(!(await page.evaluate(() => window.flypad.scrollToHeading('t', 9))), 'out-of-range index must fail')
+      await page.evaluate(() => window.flypad.setMode('t', 'source'))
+      headings = await page.evaluate(() => window.flypad.headings('t'))
+      assert(JSON.stringify(headings) === expected, `source headings: ${JSON.stringify(headings)}`)
+      assert(await page.evaluate(() => window.flypad.scrollToHeading('t', 1)), 'source scroll')
+      const line = await page.evaluate(() => {
+        const node = window.getSelection()?.anchorNode
+        const element = node instanceof Element ? node : node?.parentElement
+        return element?.closest('.cm-line')?.textContent
+      })
+      assert(line === '## Two', `source caret line: ${line}`)
+      await open(page, 'c', codeTab('# comment\n', 'a.py'))
+      assert((await page.evaluate(() => window.flypad.headings('c'))).length === 0, 'code tabs have no headings')
+    },
+  },
+  {
     name: 'loads editor.html and mounts Crepe',
     async run(page) {
       await open(page, 't', markdownTab(''))

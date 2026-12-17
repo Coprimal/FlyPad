@@ -305,6 +305,26 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
     #endif
 
+    /// The tab's Markdown headings in order (level 1-6 and text), for the table of contents; empty for code tabs.
+    func headings(_ tabId: String) async -> [TOCHeading] {
+        let result = try? await call("headings", "return await flypad.headings(tabId)", ["tabId": tabId])
+        return (result as? [[String: Any]] ?? []).enumerated().compactMap { index, item in
+            guard let level = (item["level"] as? NSNumber)?.intValue, let text = item["text"] as? String else {
+                return nil
+            }
+            return TOCHeading(index: index, level: level, text: text)
+        }
+    }
+
+    /// Gives the web view the keyboard, then puts the caret at the tab's `index`-th heading and scrolls to it.
+    func scrollToHeading(_ tabId: String, index: Int) async -> Bool {
+        guard let webView else { return false }
+        webView.window?.makeFirstResponder(webView)
+        let result = try? await call("scrollToHeading", "return await flypad.scrollToHeading(tabId, index)",
+                                     ["tabId": tabId, "index": index])
+        return result as? Bool == true
+    }
+
     /// Gives the web view the keyboard and puts the caret in the active editor.
     func focus() async {
         guard let webView else { return }

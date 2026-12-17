@@ -44,6 +44,11 @@ final class TabStore {
     @ObservationIgnored private var watcher: FileWatcher?
     /// The paths last given to the watcher.
     @ObservationIgnored private var watchedPaths: Set<String> = []
+    /// Tabs whose file is being renamed or saved to a new path: their edits wait (`deferred`) until it is done, so no
+    /// write goes to the old path or the scratch file about to be deleted.
+    @ObservationIgnored private var relocating: Set<UUID> = []
+    /// Relocating tabs that got an edit meanwhile: their latest text is written once the move is done.
+    @ObservationIgnored private var deferred: Set<UUID> = []
 
     /// A file changed by another app was reloaded into the tab (Swift's text is not set yet): the panel model sends
     /// it to the page with `beginReplace` → `replace` → `endReplace`.
@@ -155,7 +160,7 @@ final class TabStore {
         scheduleSave()
     }
 
-    /// Removes the tab from the list. When it was active, the tab now at its place (else the one before) becomes
+    /// Removes the tab from the list (pinned or not: the panel model refuses pinned ones). When it was active, the tab now at its place (else the one before) becomes
     /// active; closing the last tab leaves one fresh untitled tab. Its text stays until `finishClose(_:)`, so the edit
     /// its editor still holds (flushed by the caller) is written first.
     func close(_ id: UUID) {
@@ -172,6 +177,128 @@ final class TabStore {
             activeId = tabs[min(index, tabs.count - 1)].id
         }
         scheduleSave()
+    }
+
+    /// Moves a tab to `index`, kept inside its group (pinned tabs first). True when it moved.
+    @discardableResult
+    func move(_ id: UUID, to index: Int) -> Bool {
+        guard let from = self.index(of: id) else { return false }
+        let moved = TabOrder.moving(tabs, from: from, to: index)
+        guard moved.map(\.id) != tabs.map(\.id) else { return false }
+        tabs = moved
+        scheduleSave()
+        return true
+    }
+
+    /// Pins a tab (to the end of the pinned tabs) or unpins it (to the start of the others).
+    func setPinned(_ id: UUID, _ pinned: Bool) {
+        guard let index = index(of: id), tabs[index].pinned != pinned else { return }
+        tabs = TabOrder.settingPinned(tabs, at: index, pinned)
+        if pinned {
+            Log.tabs.notice("tab pinned tabId=\(id.uuidString, privacy: .public)")
+        } else {
+            Log.tabs.notice("tab unpinned tabId=\(id.uuidString, privacy: .public)")
+        }
+        scheduleSave()
+    }
+
+    /// Rename of an untitled tab: the trimmed `name` becomes its title; an empty one gives the automatic title back.
+    func setCustomTitle(_ id: UUID, _ name: String) {
+        guard let index = index(of: id), tabs[index].kind == .scratch else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let custom: String? = trimmed.isEmpty ? nil : trimmed
+        guard custom != tabs[index].customTitle else { return }
+        tabs[index].customTitle = custom
+        updateTitle(at: index)
+        let cleared = custom == nil
+        Log.tabs.notice("tab renamed tabId=\(id.uuidString, privacy: .public) kind=scratch cleared=\(cleared, privacy: .public)")
+        scheduleSave()
+    }
+
+    /// The other open tab whose file is `path` (through any symlink), if any.
+    func tab(openingFile path: String, except id: UUID) -> UUID? {
+        let resolved = Self.resolvedPath(path)
+        return tabs.first { $0.id != id && $0.kind == .file && $0.path.map(Self.resolvedPath) == resolved }?.id
+    }
+
+    /// Rename of a real file's tab (state `ok`): renames the file in its folder to `name` as typed (no extension is
+    /// added), after every write already queued, then the tab follows it. `done(false)`, with nothing renamed, for a
+    /// name holding "/" or ":", an existing target or a failure; `done(true)` without a rename for the same name.
+    func renameFile(_ id: UUID, to name: String, done: @escaping @MainActor @Sendable (Bool) -> Void) {
+        guard let document = document(id), document.kind == .file, document.state == .ok, let from = document.path,
+              !relocating.contains(id) else { return done(false) }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != "..", !trimmed.contains("/"), !trimmed.contains(":") else {
+            Log.tabs.notice("rename refused tabId=\(id.uuidString, privacy: .public) reason=invalidName")
+            return done(false)
+        }
+        let to = ((from as NSString).deletingLastPathComponent as NSString).appendingPathComponent(trimmed)
+        guard to != from else { return done(true) }
+        relocating.insert(id)
+        io.rename(id: id, from: from, to: to) { [weak self] ok in
+            guard let self else { return }
+            relocating.remove(id)
+            if ok, let index = index(of: id), tabs[index].path == from {
+                tabs[index].path = to
+                tabs[index].title = URL(filePath: to).lastPathComponent
+                fitMode(at: index)
+                Log.tabs.notice(
+                    "tab renamed tabId=\(id.uuidString, privacy: .public) kind=file path=\(to, privacy: .public)")
+                watchFiles()
+                scheduleSave()
+            }
+            writeDeferred(id)
+            done(ok)
+        }
+    }
+
+    /// Save (an untitled tab) and Save As (a tab with an editor): writes `text` to `path` after every write already
+    /// queued, creating or replacing the file. On success the tab becomes that file's tab (`ok`; an untitled tab drops
+    /// its custom title and number, and its scratch file is deleted); a real file it showed before stays as it was.
+    func saveAs(_ id: UUID, to path: String, text: String, done: @escaping @MainActor @Sendable (Bool) -> Void) {
+        guard let document = document(id), editorKind(document) != nil, !relocating.contains(id) else {
+            return done(false)
+        }
+        relocating.insert(id)
+        io.saveFile(id, path: path, text: text) { [weak self] ok in
+            guard let self else { return }
+            relocating.remove(id)
+            if ok, let index = index(of: id) {
+                let wasScratch = tabs[index].kind == .scratch
+                tabs[index].kind = .file
+                tabs[index].path = path
+                tabs[index].title = URL(filePath: path).lastPathComponent
+                tabs[index].state = .ok
+                tabs[index].customTitle = nil
+                untitledNumbers[id] = nil
+                unsaved.remove(id)
+                fitMode(at: index)
+                if wasScratch { io.deleteScratch(id) }
+                Log.tabs.notice("tab saved tabId=\(id.uuidString, privacy: .public) path=\(path, privacy: .public)")
+                watchFiles()
+                scheduleSave()
+            }
+            writeDeferred(id)
+            done(ok)
+        }
+    }
+
+    /// After a tab's path changed: a Markdown tab keeps (or gets) a mode, a code tab has none, as `open` does.
+    private func fitMode(at index: Int) {
+        switch editorKind(tabs[index]) {
+        case .markdown:
+            if tabs[index].mode == nil { tabs[index].mode = Preferences.defaultMarkdownMode }
+        case .code:
+            tabs[index].mode = nil
+        case nil:
+            break
+        }
+    }
+
+    /// A rename or save finished: the edit that waited is written now (to the new file, or the old one on failure).
+    private func writeDeferred(_ id: UUID) {
+        guard deferred.remove(id) != nil, let document = document(id), let text = texts[id] else { return }
+        write(document, text: text, rev: rev(id))
     }
 
     func setMode(_ id: UUID, _ mode: Document.Mode) {
@@ -242,6 +369,10 @@ final class TabStore {
     /// Queues the write of an accepted edit: untitled tabs always, real files only while they are `ok`.
     private func write(_ document: Document, text: String, rev: Int) {
         let id = document.id
+        guard !relocating.contains(id) else {
+            deferred.insert(id)
+            return
+        }
         let done: @MainActor @Sendable (Bool) -> Void = { [weak self] ok in self?.writeFinished(id, ok: ok) }
         switch document.kind {
         case .scratch:
@@ -331,6 +462,7 @@ final class TabStore {
             newTab()
             return
         }
+        tabs = TabOrder.normalized(tabs)
         activeId = session.activeTab.flatMap { document($0)?.id } ?? tabs[0].id
         Log.tabs.notice("session restored tabs=\(self.tabs.count, privacy: .public)")
         watchFiles()
@@ -375,7 +507,10 @@ final class TabStore {
     /// The watcher saw `path` change: re-read it on DocumentIO's queue (after its launch or open read) and apply the
     /// decision.
     private func fileChanged(_ path: String) {
-        for document in tabs where document.kind == .file && document.path == path {
+        // A tab being renamed or saved elsewhere is skipped: its old path's event (the rename itself) must not drop or
+        // replace the baseline its new file needs.
+        for document in tabs
+        where document.kind == .file && document.path == path && !relocating.contains(document.id) {
             let id = document.id
             let io = io
             let check = { [weak self] in
@@ -444,9 +579,11 @@ final class TabStore {
         updateTitle(at: tabs.count - 1)
     }
 
+    /// An untitled tab's title: its custom one (Rename), else from its text, else "Untitled N".
     private func updateTitle(at index: Int) {
         let id = tabs[index].id
-        let title = Self.title(fromMarkdown: texts[id] ?? "") ?? "Untitled \(untitledNumbers[id] ?? 1)"
+        let title = tabs[index].customTitle ?? Self.title(fromMarkdown: texts[id] ?? "")
+            ?? "Untitled \(untitledNumbers[id] ?? 1)"
         if tabs[index].title != title { tabs[index].title = title }
     }
 

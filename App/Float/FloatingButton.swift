@@ -140,8 +140,9 @@ final class FloatingButton: NSObject {
         onDragStart?()
     }
 
-    /// Follows the cursor, kept inside the visible frame of the screen under it.
-    private func drag(to origin: CGPoint) {
+    /// Follows the cursor, kept inside the visible frame of the screen under it. Also used while the panel's tab row
+    /// moves the panel (`PanelController`).
+    func drag(to origin: CGPoint) {
         var frame = CGRect(origin: origin, size: Self.size)
         if let visible = screenUnderCursor()?.visibleFrame {
             frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
@@ -151,7 +152,7 @@ final class FloatingButton: NSObject {
     }
 
     /// Snaps to the nearer edge of the screen under the cursor and saves the placement for that display.
-    private func drop() {
+    func drop() {
         guard let screen = screenUnderCursor() ?? NSScreen.screens.first else { return }
         let placement = EdgeSnap.snap(droppedFrame: panel.frame, in: screen.visibleFrame)
         if let uuid = screen.displayUUID {
@@ -175,7 +176,8 @@ private final class ButtonPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// The button's content: one static layer holding the pre-rendered picture, and the press tracking.
+/// The button's content: one static layer holding the pre-rendered picture, and the press tracking. A press shrinks
+/// the picture at once and a release springs it back (Reduce Motion: it dims instead); nothing moves while idle.
 private final class ButtonView: NSView {
     var onClick: (() -> Void)?
     var onDragStart: (() -> Void)?
@@ -187,12 +189,13 @@ private final class ButtonView: NSView {
     private var pressMouse: CGPoint?
     private var pressOrigin: CGPoint = .zero
     private var dragging = false
+    private let picture = CALayer()
+    private static let pressedScale: CGFloat = 0.86
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         wantsLayer = true
         let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
-        let picture = CALayer()
         picture.frame = bounds
         picture.contentsScale = scale
         picture.contentsGravity = .resizeAspect
@@ -213,6 +216,7 @@ private final class ButtonView: NSView {
         pressMouse = NSEvent.mouseLocation
         pressOrigin = window?.frame.origin ?? .zero
         dragging = false
+        setPressed(true)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -223,6 +227,7 @@ private final class ButtonView: NSView {
         if !dragging {
             guard hypot(dx, dy) >= FloatingButton.clickSlop else { return }
             dragging = true
+            setPressed(false)
             onDragStart?()
         }
         onDrag?(CGPoint(x: pressOrigin.x + dx, y: pressOrigin.y + dy))
@@ -235,8 +240,43 @@ private final class ButtonView: NSView {
             dragging = false
             onDrop?()
         } else {
+            setPressed(false)
             onClick?()
         }
+    }
+
+    /// Shrinks the picture on a press (quick ease-out) and springs it back on release.
+    private func setPressed(_ pressed: Bool) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            picture.opacity = pressed ? 0.7 : 1
+            CATransaction.commit()
+            return
+        }
+        let from = picture.presentation()?.value(forKeyPath: "transform.scale") as? CGFloat
+            ?? (pressed ? 1 : Self.pressedScale)
+        let to: CGFloat = pressed ? Self.pressedScale : 1
+        let animation: CABasicAnimation
+        if pressed {
+            animation = CABasicAnimation(keyPath: "transform.scale")
+            animation.duration = 0.08
+            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        } else {
+            let spring = CASpringAnimation(keyPath: "transform.scale")
+            spring.mass = 1
+            spring.stiffness = 420
+            spring.damping = 18
+            spring.duration = spring.settlingDuration
+            animation = spring
+        }
+        animation.fromValue = from
+        animation.toValue = to
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        picture.transform = CATransform3DMakeScale(to, to, 1)
+        CATransaction.commit()
+        picture.add(animation, forKey: "press")
     }
 
     override func accessibilityPerformPress() -> Bool {

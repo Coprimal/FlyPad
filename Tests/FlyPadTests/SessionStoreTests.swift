@@ -39,4 +39,35 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: store.scratchURL(for: id).path(percentEncoded: false)))
         #expect(try store.readScratch(id) == "keep me")
     }
+
+    @Test func sessionWithoutPinnedOrCustomTitleStillLoads() throws {
+        let id = UUID()
+        let json = """
+            {"activeTab": "\(id.uuidString)",
+             "tabs": [{"id": "\(id.uuidString)", "kind": "scratch", "mode": "wysiwyg"},
+                      {"id": "\(UUID().uuidString)", "kind": "file", "path": "/tmp/a.md"}]}
+            """
+        let session = try JSONDecoder().decode(Session.self, from: Data(json.utf8))
+        #expect(session.tabs.count == 2)
+        #expect(session.activeTab == id)
+        #expect(session.tabs.allSatisfy { !$0.pinned && $0.customTitle == nil })
+        #expect(session.tabs[1].path == "/tmp/a.md")
+    }
+
+    @Test func pinnedAndCustomTitleRoundTrip() throws {
+        let base = makeBase()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let pinned = Document(kind: .settings, pinned: true)
+        let named = Document(kind: .scratch, mode: .source, customTitle: "Groceries")
+        let plain = Document(kind: .file, path: "/tmp/b.md")
+        let session = Session(tabs: [pinned, named, plain], activeTab: named.id)
+
+        let store = SessionStore(base: base)
+        try store.save(session)
+        #expect(store.load() == session)
+        // The defaults are left out of the file.
+        let text = try String(contentsOf: store.sessionURL, encoding: .utf8)
+        #expect(text.components(separatedBy: "pinned").count == 2)
+        #expect(text.components(separatedBy: "customTitle").count == 2)
+    }
 }

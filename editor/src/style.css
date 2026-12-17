@@ -21,9 +21,10 @@
   --flypad-gutter-text: rgba(0, 0, 0, 0.35);
   --flypad-gutter-border: rgba(0, 0, 0, 0.08);
   --flypad-active-line: rgba(0, 0, 0, 0.035);
-  /* Hover of the code block's header chips (language, Copy, Wrap): Palette.pressedFill, a step
-   * above their resting --crepe-color-secondary. */
-  --flypad-chip-hover: rgba(0, 0, 0, 0.12);
+  /* The code block's floating chips (language, Copy, Wrap) and their hover: opaque, as they float
+   * over the code. */
+  --flypad-chip: #e8e8ea;
+  --flypad-chip-hover: #d9d9dc;
 
   --crepe-color-background: transparent;
   --crepe-color-on-background: var(--flypad-text);
@@ -66,7 +67,8 @@ html.dark {
   --flypad-gutter-text: rgba(255, 255, 255, 0.35);
   --flypad-gutter-border: rgba(255, 255, 255, 0.08);
   --flypad-active-line: rgba(255, 255, 255, 0.04);
-  --flypad-chip-hover: rgba(255, 255, 255, 0.2);
+  --flypad-chip: #3f3f42;
+  --flypad-chip-hover: #4e4e51;
 
   --crepe-color-surface: #2c2c2e;
   --crepe-color-surface-low: #3a3a3c;
@@ -125,22 +127,16 @@ body {
   background: transparent;
 }
 
-/* Crepe's 60px 120px is for a full page; the left side keeps room for the block handle. */
+/* Crepe's 60px 120px is for a full page. */
 #editor .milkdown .ProseMirror {
-  padding: 20px 28px 48px 68px;
+  padding: 14px 18px 48px;
   /* A click anywhere below the text still lands in the editor. */
   min-height: 100vh;
 }
 
-#editor .milkdown .milkdown-block-handle .operation-item {
-  width: 24px;
-  height: 24px;
-  padding: 3px;
-}
-
-#editor .milkdown .milkdown-block-handle .operation-item svg {
-  width: 18px;
-  height: 18px;
+/* Plain text editing: no block handle (its "+" and drag grip); "/" still opens the slash menu. */
+#editor .milkdown .milkdown-block-handle {
+  display: none;
 }
 
 #editor .milkdown .ProseMirror h1,
@@ -154,33 +150,33 @@ body {
 }
 
 #editor .milkdown .ProseMirror h1 {
-  font-size: 1.85em;
-  margin-top: 20px;
-}
-
-#editor .milkdown .ProseMirror h2 {
   font-size: 1.5em;
-  margin-top: 18px;
-}
-
-#editor .milkdown .ProseMirror h3 {
-  font-size: 1.25em;
   margin-top: 16px;
 }
 
-#editor .milkdown .ProseMirror h4 {
-  font-size: 1.1em;
+#editor .milkdown .ProseMirror h2 {
+  font-size: 1.3em;
   margin-top: 14px;
 }
 
-#editor .milkdown .ProseMirror h5 {
-  font-size: 1em;
+#editor .milkdown .ProseMirror h3 {
+  font-size: 1.15em;
   margin-top: 12px;
 }
 
-#editor .milkdown .ProseMirror h6 {
-  font-size: 0.9em;
+#editor .milkdown .ProseMirror h4 {
+  font-size: 1.05em;
   margin-top: 12px;
+}
+
+#editor .milkdown .ProseMirror h5 {
+  font-size: 0.95em;
+  margin-top: 10px;
+}
+
+#editor .milkdown .ProseMirror h6 {
+  font-size: 0.85em;
+  margin-top: 10px;
   color: var(--flypad-text-secondary);
 }
 
@@ -193,7 +189,7 @@ body {
   background: var(--flypad-code-block);
   border: 0.5px solid var(--flypad-code-block-border);
   border-radius: 8px;
-  padding: 6px 12px 10px;
+  padding: 10px 12px;
   margin: 8px 0;
 }
 
@@ -202,26 +198,45 @@ body {
   font-size: 13px;
 }
 
-/* The per-block Wrap button (src/block-wrap.ts), a direct child of the block: it sits in the
- * header row right of Crepe's Copy button and looks like it (revealed on hover). The Copy group
- * moves left by the button's width plus a gap. */
+/* The block's tools float at its top right, over the code, with no row of their own: Crepe's
+ * header row (language chip, Copy) and the per-block Wrap button (src/block-wrap.ts, a direct
+ * child of the block) right of it. They show while the pointer is over the block, as in Crepe,
+ * so a click there always meets them visible. Above CodeMirror, whose gutter sits at z-index 200. */
+#editor .milkdown .milkdown-code-block .tools {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: 300;
+  gap: 4px;
+  justify-content: flex-end;
+}
+
+#editor .milkdown .milkdown-code-block .tools .language-button {
+  margin-bottom: 0;
+}
+
+/* Room for the Wrap button (its width plus a gap) right of the Copy group. */
 #editor .milkdown .milkdown-code-block .tools .tools-button-group {
   margin-right: 58px;
 }
 
+/* The language list opens under the tools. */
+#editor .milkdown .milkdown-code-block .language-picker {
+  top: 34px;
+  right: 12px;
+}
+
 #editor .milkdown .milkdown-code-block > .flypad-wrap-button {
   position: absolute;
-  /* Measured: the Copy button's top in the header row. */
-  top: 9px;
+  top: 8px;
   right: 12px;
-  z-index: 1;
+  z-index: 300;
   width: 54px;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 4px 10px;
   border-radius: 100px;
-  background: var(--crepe-color-secondary);
   color: var(--crepe-color-on-surface-variant);
   font-family: var(--crepe-font-default);
   font-size: calc(var(--crepe-base-font-size) * 0.75);
@@ -237,13 +252,13 @@ body {
   opacity: 1;
 }
 
-/* The language chip takes the Copy and Wrap chips' fill: Crepe's surface-low (Palette.inputSurface)
- * nearly matches the light block tint, so the chip vanished in light mode. */
-#editor .milkdown .milkdown-code-block .tools .language-button {
-  background: var(--crepe-color-secondary);
+/* Opaque chips over the code (Crepe's fills are see-through). */
+#editor .milkdown .milkdown-code-block .tools .language-button,
+#editor .milkdown .milkdown-code-block .tools .tools-button-group button,
+#editor .milkdown .milkdown-code-block > .flypad-wrap-button {
+  background: var(--flypad-chip);
 }
 
-/* One hover for the three header chips (Crepe's hover fill equals or undercuts their resting fill). */
 #editor .milkdown .milkdown-code-block .tools .language-button:hover,
 #editor .milkdown .milkdown-code-block .tools .tools-button-group button:hover,
 #editor .milkdown .milkdown-code-block > .flypad-wrap-button:hover {
@@ -252,7 +267,7 @@ body {
 
 #editor .milkdown .milkdown-code-block > .flypad-wrap-button[aria-pressed='true'] {
   color: var(--flypad-accent);
-  background: color-mix(in srgb, var(--flypad-accent), transparent 82%);
+  background: color-mix(in srgb, var(--flypad-accent), var(--flypad-chip) 82%);
 }
 
 /* ---------------------------------------------------------------------------
@@ -313,12 +328,11 @@ body {
 }
 
 /* ---------------------------------------------------------------------------
- * Reduce Motion: nothing slides, turns or scales; the opacity fades stay. Crepe slides its block
- * handle and drop cursor between blocks (`transition: all`), turns the language chevron and scales
+ * Reduce Motion: nothing slides, turns or scales; the opacity fades stay. Crepe slides its drop
+ * cursor between blocks (`transition: all`), turns the language chevron and scales
  * the search panel's check mark in. */
 
 @media (prefers-reduced-motion: reduce) {
-  #editor .milkdown .milkdown-block-handle,
   #editor .milkdown .crepe-drop-cursor {
     transition-property: opacity;
   }

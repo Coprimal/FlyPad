@@ -31,6 +31,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var mouseMonitor: Any?
     /// Where the current outside press started, in screen coordinates.
     private var outsidePress: CGPoint?
+    /// The panel's and the button's origins when a drag on the tab row started.
+    private var moveStart: (panel: CGPoint, button: CGPoint)?
 
     init(button: FloatingButton, updater: Updater) {
         self.button = button
@@ -39,8 +41,16 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.onEscape = { [weak self] in self?.handleEscape() }
         editor.onEscape = { [weak self] in self?.handleEscape() }
         let resetSize: () -> Void = { [weak self] in self?.resetSize() }
-        panel.setContent(PanelRootView(model: editor, updater: updater, onResetSize: resetSize))
+        panel.setContent(PanelRootView(model: editor, updater: updater, onResetSize: resetSize,
+                                       onMinimize: { [weak self] in self?.hide() }))
         panel.onResetSize = resetSize
+        panel.onMoveStart = { [weak self] in self?.moveStarted() }
+        panel.onMove = { [weak self] offset in self?.move(by: offset) }
+        panel.onMoveEnd = { [weak self] in self?.moveEnded() }
+        panel.tabRowPress = { [weak self] point in self?.editor.tabRowPress(at: point) ?? .panel }
+        panel.onTabDragStart = { [weak self] id in self?.editor.beginTabDrag(id) }
+        panel.onTabDrag = { [weak self] x in self?.editor.dragTab(toX: x) }
+        panel.onTabDragEnd = { [weak self] in self?.editor.endTabDrag() }
         panel.liveResizeFrame = { [weak self] proposed in
             guard let self else { return proposed }
             return EdgeSnap.liveResizedPanelFrame(proposed, button: self.button.frame, edge: self.button.edge,
@@ -54,12 +64,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// Opens the panel anchored to the button at the saved size (the default one when none is saved).
     func show() {
-        let visible = button.visibleFrame
-        let frame = EdgeSnap.panelFrame(size: Preferences.panelSize ?? EdgeSnap.defaultPanelSize,
-                                        button: button.frame, edge: button.edge, in: visible)
-        // The largest anchored frame: the visible width, the room beyond the button. AppKit stops a resize there.
-        panel.maxSize = EdgeSnap.panelFrame(size: visible.size, button: button.frame, edge: button.edge,
-                                            in: visible).size
+        let frame = anchoredFrame()
         // Before ordering in: the placeholder card shows in the first frame when the editor is not ready.
         editor.panelWillShow(focus: !showsWithoutKey)
         panel.setFrame(frame, display: true)
@@ -88,12 +93,57 @@ final class PanelController: NSObject, NSWindowDelegate {
         Log.panel.notice("panel hidden")
     }
 
-    /// Esc (on the panel, or the editor's `escape` message): closes the panel, pinned or not.
+    /// Esc (on the panel, or the editor's `escape` message): closes the panel, pinned or not. While a tab is being
+    /// renamed it only ends the rename.
     func handleEscape() {
+        if editor.cancelRename() { return }
         #if DEBUG
         Log.panel.notice("panel escape")
         #endif
         hide()
+    }
+
+    /// The panel's frame at the button with the saved size (the default one when none is saved). Also sets its
+    /// largest size: the visible width, the room beyond the button; AppKit stops a resize there.
+    private func anchoredFrame() -> CGRect {
+        let visible = button.visibleFrame
+        panel.maxSize = EdgeSnap.panelFrame(size: visible.size, button: button.frame, edge: button.edge,
+                                            in: visible).size
+        return EdgeSnap.panelFrame(size: Preferences.panelSize ?? EdgeSnap.defaultPanelSize,
+                                   button: button.frame, edge: button.edge, in: visible)
+    }
+
+    // MARK: Moving by the tab row
+
+    /// A drag on the tab row moves the panel and the button together.
+    private func moveStarted() {
+        moveStart = (panel.frame.origin, button.frame.origin)
+        Log.panel.notice("panel move started")
+    }
+
+    /// The panel follows the cursor. The button keeps its sideways offset and sits on the panel's side that faces the
+    /// nearer screen edge (above it in the upper half, below it in the lower half), so a drop snaps the button, and
+    /// the panel with it, to the edge the panel was dragged towards.
+    private func move(by offset: CGVector) {
+        guard let start = moveStart else { return }
+        panel.setFrameOrigin(CGPoint(x: start.panel.x + offset.dx, y: start.panel.y + offset.dy))
+        let frame = panel.frame
+        let mouse = NSEvent.mouseLocation
+        let visible = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }?.visibleFrame
+            ?? button.visibleFrame
+        let buttonY = frame.midY > visible.midY
+            ? frame.maxY + EdgeSnap.panelGap
+            : frame.minY - EdgeSnap.panelGap - FloatingButton.size.height
+        button.drag(to: CGPoint(x: start.button.x + offset.dx, y: buttonY))
+    }
+
+    /// The button snaps to the nearer edge (and saves it); the panel opens at it again.
+    private func moveEnded() {
+        moveStart = nil
+        button.drop()
+        let frame = anchoredFrame()
+        panel.setFrame(frame, display: true)
+        Log.panel.notice("panel moved frame=\(NSStringFromRect(frame), privacy: .public)")
     }
 
     /// Back to the default size, anchored to the button; the saved size is dropped.

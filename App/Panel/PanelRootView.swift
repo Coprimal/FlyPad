@@ -3,6 +3,7 @@ import AppKit
 import KeyboardShortcuts
 import os
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The editor's state on the Swift side: the tabs (`TabStore`), which of them the page shows, and the host's lifecycle
 /// around panel shows and hides. A show or a tab switch makes the active tab pending at once (a switch also shows the
@@ -28,6 +29,15 @@ final class PanelEditorModel {
     /// Between `panelWillShow` and `panelDidHide`: the placeholder card (and its 150 ms spinner delay) starts at a
     /// show, never while the panel is hidden.
     private(set) var isPanelShown = false
+    /// The tab whose title is being edited in the tab bar (Rename…).
+    private(set) var renamingId: UUID?
+
+    /// Each tab's frame in the panel's content, y down (SwiftUI's global space), reported by the tab bar.
+    @ObservationIgnored var tabFrames: [UUID: CGRect] = [:]
+    /// The tab bar's scroll view, in the same space: a scrolled-away tab's frame outside it is not pressable.
+    @ObservationIgnored var tabViewport: CGRect = .zero
+    /// The tab being dragged to a new place, with its index and every tab's middle when the drag started.
+    @ObservationIgnored private var tabDrag: (id: UUID, from: Int, midXs: [CGFloat], tabs: [Document])?
 
     @ObservationIgnored let host = EditorHost()
     @ObservationIgnored var onEscape: (() -> Void)?
@@ -93,6 +103,7 @@ final class PanelEditorModel {
     }
 
     func panelDidHide() {
+        cancelRename()
         isPanelShown = false
         focusOnReady = false
         removeKeyMonitor()
@@ -102,11 +113,13 @@ final class PanelEditorModel {
     // MARK: Tabs
 
     func newTab() {
+        cancelRename()
         store.newTab()
         activeTabChanged()
     }
 
     func select(_ id: UUID) {
+        cancelRename()
         guard id != store.activeId else { return }
         store.select(id)
         activeTabChanged()
@@ -144,8 +157,15 @@ final class PanelEditorModel {
     }
 
     /// Removes the tab at once, then takes its unsent edit (`flush`), so it is written before the store trashes or
-    /// deletes an untitled tab's file, and closes its editor. The Settings tab has no editor: it is just removed.
+    /// deletes an untitled tab's file, and closes its editor. The Settings tab has no editor: it is just removed. A
+    /// pinned tab is never closed (beep).
     func close(_ id: UUID) {
+        cancelRename()
+        if store.document(id)?.pinned == true {
+            Log.tabs.notice("close refused pinned tabId=\(id.uuidString, privacy: .public)")
+            NSSound.beep()
+            return
+        }
         let previous = store.activeId
         let isSettings = store.document(id)?.kind == .settings
         store.close(id)
@@ -176,6 +196,237 @@ final class PanelEditorModel {
         if let id = store.activeId { close(id) }
     }
 
+    /// Whether Close Others would close anything: another tab that is not pinned.
+    func canCloseOthers(_ id: UUID) -> Bool {
+        store.tabs.contains { $0.id != id && !$0.pinned }
+    }
+
+    /// Shows the tab and closes every other one that is not pinned, each through `close`.
+    func closeOthers(_ id: UUID) {
+        let others = store.tabs.filter { $0.id != id && !$0.pinned }.map(\.id)
+        guard !others.isEmpty, store.document(id) != nil else { return }
+        select(id)
+        Log.tabs.notice("close others tabId=\(id.uuidString, privacy: .public) count=\(others.count, privacy: .public)")
+        for other in others { close(other) }
+    }
+
+    // MARK: Tab menu
+
+    /// Pin Tab / Unpin Tab: pinned tabs sit first and cannot be closed.
+    func setPinned(_ id: UUID, _ pinned: Bool) {
+        withAnimation(Self.tabAnimation) { store.setPinned(id, pinned) }
+    }
+
+    /// Rename…: the tab's title turns into a text field (`commitRename` / `cancelRename`).
+    func beginRename(_ id: UUID) {
+        guard let document = store.document(id), document.kind == .scratch
+                || (document.kind == .file && document.state == .ok) else { return }
+        renamingId = id
+        // A right-click does not make the non-activating panel key (pinned, another app in front): the field needs
+        // the keyboard.
+        host.container.window?.makeKey()
+        Log.tabs.notice("rename started tabId=\(id.uuidString, privacy: .public)")
+    }
+
+    /// Ends a rename without a change (Esc, the field losing the keyboard, another tab action). True when one ran.
+    @discardableResult
+    func cancelRename() -> Bool {
+        guard let id = renamingId else { return false }
+        renamingId = nil
+        Log.tabs.notice("rename cancelled tabId=\(id.uuidString, privacy: .public)")
+        focusEditorAfterRename()
+        return true
+    }
+
+    /// Return in the rename field: an untitled tab takes `name` as its title (empty: the automatic one back); a real
+    /// file is renamed on disk in its folder, and the tab follows it. A refused name beeps.
+    func commitRename(_ id: UUID, _ name: String) {
+        guard renamingId == id else { return }
+        renamingId = nil
+        focusEditorAfterRename()
+        guard let document = store.document(id) else { return }
+        switch document.kind {
+        case .scratch:
+            // Return on the unchanged automatic title keeps it automatic.
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard document.customTitle != nil || trimmed != document.title else { return }
+            store.setCustomTitle(id, name)
+        case .file:
+            store.renameFile(id, to: name) { [weak self] ok in
+                guard let self else { return }
+                guard ok else {
+                    Log.tabs.notice("rename refused tabId=\(id.uuidString, privacy: .public)")
+                    NSSound.beep()
+                    return
+                }
+                enqueue { [self] in await refreshEditor(id, before: document) }
+            }
+        case .settings:
+            break
+        }
+    }
+
+    /// The keyboard goes back to the editor after a rename, when the panel is key and the tab shows one.
+    private func focusEditorAfterRename() {
+        guard isContentReady, !isSettingsActive, host.container.window?.isKeyWindow == true else { return }
+        Task { await host.focus() }
+    }
+
+    /// Save… (an untitled tab) and Save As… (any tab with an editor): a save sheet on the panel, named after the tab.
+    func saveAs(_ id: UUID) {
+        cancelRename()
+        guard let document = store.document(id), store.editorKind(document) != nil,
+              let window = host.container.window else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = Self.suggestedFilename(document)
+        // Markdown for Markdown tabs; another extension typed in the name is kept (after the panel asks). Other files
+        // keep their own extension unchallenged.
+        if store.editorKind(document) == .markdown {
+            panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+            panel.allowsOtherFileTypes = true
+        }
+        panel.canCreateDirectories = true
+        if let path = document.path { panel.directoryURL = URL(filePath: path).deletingLastPathComponent() }
+        // An LSUIElement app with a non-activating panel: the sheet takes typing only once FlyPad is active.
+        NSApp.activate(ignoringOtherApps: true)
+        Log.tabs.notice("save panel shown tabId=\(id.uuidString, privacy: .public)")
+        panel.beginSheetModal(for: window) { [weak self] response in
+            MainActor.assumeIsolated {
+                guard response == .OK, let url = panel.url else {
+                    Log.tabs.notice("save cancelled tabId=\(id.uuidString, privacy: .public)")
+                    return
+                }
+                self?.save(id, to: url)
+            }
+        }
+    }
+
+    /// The save sheet's OK: the editor's last edit is taken first, then the text is written to `url` and the tab
+    /// becomes that file's. Refused (beep) when another tab has that file open.
+    private func save(_ id: UUID, to url: URL) {
+        let path = url.standardized.path(percentEncoded: false)
+        if let other = store.tab(openingFile: path, except: id) {
+            Log.tabs.notice(
+                "save refused tabId=\(id.uuidString, privacy: .public) openIn=\(other.uuidString, privacy: .public)")
+            NSSound.beep()
+            return
+        }
+        let tabId = id.uuidString
+        enqueue { [self] in
+            for edit in await host.flush(tabId) { store.apply(edit) }
+            guard let before = store.document(id) else { return }
+            let text = await store.text(id)
+            let ok = await withCheckedContinuation { continuation in
+                store.saveAs(id, to: path, text: text) { continuation.resume(returning: $0) }
+            }
+            guard ok else {
+                NSSound.beep()
+                return
+            }
+            await refreshEditor(id, before: before)
+        }
+    }
+
+    /// The tab got another file (Rename, Save, Save As): when its editor kind changed, or a code tab's file name
+    /// (the language comes from it), the page's editor is closed after its last edit was taken, and the tab opens
+    /// again with the new options when it is the active one. Runs inside the host queue.
+    private func refreshEditor(_ id: UUID, before: Document) async {
+        guard let after = store.document(id) else { return }
+        let kind = store.editorKind(after)
+        let renamed = before.path.map { URL(filePath: $0).lastPathComponent }
+            != after.path.map { URL(filePath: $0).lastPathComponent }
+        guard kind != store.editorKind(before) || (kind == .code && renamed) else { return }
+        let tabId = id.uuidString
+        for edit in await host.flush(tabId) { store.apply(edit) }
+        await host.close(tabId)
+        let kindName = kind?.rawValue ?? "none"
+        Log.tabs.notice("editor reopened tabId=\(tabId, privacy: .public) kind=\(kindName, privacy: .public)")
+        if store.activeId == id { activeTabChanged() }
+    }
+
+    /// A file name for the save sheet: a real file's name, else the tab's title without "/" or ":", plus ".md".
+    private static func suggestedFilename(_ document: Document) -> String {
+        if let path = document.path { return URL(filePath: path).lastPathComponent }
+        let title = document.title.replacing(/[\/:]/, with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (title.isEmpty ? "Untitled" : title) + ".md"
+    }
+
+    /// Copy Path: the file's absolute path.
+    func copyPath(_ id: UUID) {
+        guard let path = store.document(id)?.path else { return }
+        copy(path)
+        Log.tabs.notice("copied path tabId=\(id.uuidString, privacy: .public) value=\(path, privacy: .public)")
+    }
+
+    /// Copy Relative Path: from the file's git repository root, else "~/…", else absolute.
+    func copyRelativePath(_ id: UUID) {
+        guard let path = store.document(id)?.path else { return }
+        let relative = RelativePath.display(for: path, home: NSHomeDirectory()) {
+            FileManager.default.fileExists(atPath: $0)
+        }
+        copy(relative)
+        Log.tabs.notice(
+            "copied relative path tabId=\(id.uuidString, privacy: .public) value=\(relative, privacy: .public)")
+    }
+
+    private func copy(_ string: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(string, forType: .string)
+    }
+
+    /// Reveal in Finder: a Finder window with the file selected.
+    func revealInFinder(_ id: UUID) {
+        guard let path = store.document(id)?.path else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)])
+        Log.tabs.notice("reveal in finder path=\(path, privacy: .public)")
+    }
+
+    // MARK: Reordering
+
+    /// Tab moves and pins slide, unless Reduce Motion is on.
+    private static var tabAnimation: Animation? {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : Motion.standard
+    }
+
+    /// What a press on the tab row at `point` (the panel's content, y down) starts (`EditorPanel.sendEvent`): a
+    /// drag on a tab reorders the tabs; on the row's empty space or its buttons it moves the panel; on the tab being
+    /// renamed, neither (its field takes the press).
+    func tabRowPress(at point: CGPoint) -> TabRowPress {
+        guard tabViewport.contains(point) else { return .panel }
+        for document in store.tabs {
+            guard let frame = tabFrames[document.id], frame.contains(point) else { continue }
+            return document.id == renamingId ? .none : .tab(document.id)
+        }
+        return .panel
+    }
+
+    /// A press on a tab moved far enough: the tabs' middles are taken now, so the target never flips as tabs move.
+    func beginTabDrag(_ id: UUID) {
+        cancelRename()
+        let tabs = store.tabs
+        guard let from = store.index(of: id) else { return }
+        tabDrag = (id, from, tabs.map { tabFrames[$0.id]?.midX ?? 0 }, tabs)
+    }
+
+    /// The cursor at `x` (the panel's content): the dragged tab moves there at once, inside its group.
+    func dragTab(toX x: CGFloat) {
+        // Stops when a tab came or went meanwhile: the snapshot no longer matches.
+        guard let drag = tabDrag, let index = store.index(of: drag.id),
+              Set(store.tabs.map(\.id)) == Set(drag.tabs.map(\.id)) else { return }
+        let target = TabOrder.dropIndex(dragging: drag.from, cursorX: x, midXs: drag.midXs, tabs: drag.tabs)
+        guard target != index else { return }
+        withAnimation(Self.tabAnimation) { _ = store.move(drag.id, to: target) }
+    }
+
+    /// The drag was released: logs where the tab went.
+    func endTabDrag() {
+        guard let drag = tabDrag else { return }
+        tabDrag = nil
+        guard let to = store.index(of: drag.id), to != drag.from else { return }
+        Log.tabs.notice(
+            "tab moved from=\(drag.from, privacy: .public) to=\(to, privacy: .public) tabId=\(drag.id.uuidString, privacy: .public)")
+    }
+
     /// Switches the active Markdown tab's view. The store changes at once; the returned task is the page's answer.
     /// The new editor gets the keyboard, so typing goes on without a click in the text.
     @discardableResult
@@ -189,6 +440,22 @@ final class PanelEditorModel {
                 await host.focus()
             }
             return switched
+        }
+    }
+
+    /// The active Markdown tab's headings, read from its live editor (empty while it has none).
+    func headings() async -> [TOCHeading] {
+        guard activeMode != nil, let id = store.activeId else { return [] }
+        return await host.headings(id.uuidString)
+    }
+
+    /// Puts the caret at the active tab's `index`-th heading (as `headings()` listed them) and scrolls to it.
+    func jumpToHeading(_ index: Int) {
+        guard let id = store.activeId else { return }
+        let tabId = id.uuidString
+        Task {
+            let moved = await host.scrollToHeading(tabId, index: index)
+            Log.tabs.notice("toc jump tabId=\(tabId, privacy: .public) index=\(index, privacy: .public) ok=\(moved, privacy: .public)")
         }
     }
 
@@ -426,6 +693,16 @@ final class PanelEditorModel {
               !Self.isRecordingShortcut(window) else {
             return false
         }
+        // While renaming, Esc ends the rename here, before the panel would take it and hide; the tab shortcuts are
+        // swallowed (the File menu would act on them); every other key goes to the field (⌘A, ⌘C, ⌘V and ⌘Z through
+        // the Edit menu).
+        if renamingId != nil {
+            if key.keyCode == 53 {
+                cancelRename()
+                return true
+            }
+            return Self.isTabShortcut(key)
+        }
         if key.keyCode == 48 {
             // Tab, matched by key code: its characters change with Shift.
             switch key.modifiers {
@@ -444,6 +721,13 @@ final class PanelEditorModel {
             select(number: number)
         }
         return true
+    }
+
+    /// ⌃Tab, ⌃⇧Tab, ⌘T, ⌘W or ⌘1-⌘9.
+    private static func isTabShortcut(_ key: TabKey) -> Bool {
+        if key.keyCode == 48 { return key.modifiers == .control || key.modifiers == [.control, .shift] }
+        guard key.modifiers == .command, let character = key.character else { return false }
+        return character == "t" || character == "w" || Int(character).map { (1...9).contains($0) } == true
     }
 
     /// The Settings tab's hotkey recorder has the keyboard (it records while it is first responder, through its field
@@ -470,30 +754,44 @@ private struct TabKey: Sendable {
     }
 }
 
-/// The tab bar and the toolbar (WYSIWYG/Source, Wrap, Pin) over the editor. The tab row starts 8 pt under the panel's
-/// top edge, over the hidden title bar (the top safe area is ignored); a double-click on its empty space (not on a tab
-/// or the New Tab button) resets the size. Until the active tab is ready a placeholder card covers the (transparent)
-/// web view; a new card per tab, so its spinner delay restarts at each switch.
+/// The tab bar (with New Tab, Minimize and Pin), a hairline, the toolbar card (TOC, WYSIWYG/Source, Wrap, More) and the editor on
+/// its own card. The tab row starts 8 pt under the panel's top edge, over the hidden title bar (the top safe area is
+/// ignored); a double-click on its empty space (not on a tab or a button) resets the size. Until the active tab is
+/// ready a placeholder covers the (transparent) web view; a new one per tab, so its spinner delay restarts at each
+/// switch.
 struct PanelRootView: View {
     /// The tab row's inset from the panel's top and side edges. A double-click there never reaches the row:
     /// `EditorPanel.sendEvent` takes it, so AppKit cannot take it for one on the resize border.
     static let tabRowInsets = EdgeInsets(top: 8, leading: 10, bottom: 6, trailing: 10)
+    /// The tab row with its insets (its tabs and buttons are 24 pt tall): a drag there moves the panel.
+    static let tabRowBandHeight = tabRowInsets.top + 24 + tabRowInsets.bottom
+    private static let editorShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    /// The toolbar's card: a step smaller radius than the editor's.
+    private static let toolbarShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
     let model: PanelEditorModel
     let updater: Updater
     let onResetSize: () -> Void
-    @AppStorage(Preferences.panelPinnedKey) private var pinned = false
+    let onMinimize: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            TabBarView(model: model, onResetSize: onResetSize)
+            TabBarView(model: model, onResetSize: onResetSize, onMinimize: onMinimize)
                 .padding(Self.tabRowInsets)
                 // The row's insets. Behind the row, never a gesture on it: that one would take a double-click on a
                 // tab from the tab's button.
                 .background { ResetSizeTarget(action: onResetSize) }
+            Rectangle()
+                .fill(Palette.surfaceBorder)
+                .frame(height: 1)
+            // The toolbar on a card of its own, lined up with the editor card below it.
             toolbar
-                .padding(.horizontal, 10)
-                .padding(.bottom, 6)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(Self.toolbarShape.fill(Palette.toolbarFill))
+                .overlay(Self.toolbarShape.strokeBorder(Palette.surfaceBorder, lineWidth: 1).allowsHitTesting(false))
+                .padding(.horizontal, 4)
+                .padding(.top, 4)
             ZStack {
                 // Kept in the hierarchy while Settings shows, so switching back is instant.
                 EditorContainer(host: model.host)
@@ -507,22 +805,28 @@ struct PanelRootView: View {
                     PlaceholderCard(message: model.unavailableMessage)
                         .onAppear { model.placeholderDidAppear(for: activeId) }
                         .id(activeId)
-                        .padding(12)
                 }
             }
+            // The editor (and its placeholder) on a card of its own; Settings keeps its glass cards on the panel.
+            .background {
+                if !model.isSettingsActive { Self.editorShape.fill(Palette.surface) }
+            }
+            .overlay {
+                if !model.isSettingsActive {
+                    Self.editorShape.strokeBorder(Palette.surfaceBorder, lineWidth: 1).allowsHitTesting(false)
+                }
+            }
+            .clipShape(model.isSettingsActive ? AnyShape(Rectangle()) : AnyShape(Self.editorShape))
+            .padding(model.isSettingsActive ? 0 : 4)
         }
         // Up to the panel's top edge: the hidden title bar would leave an empty band over the tabs.
         .ignoresSafeArea(.container, edges: .top)
     }
 
+    /// Right-aligned: Update (while one waits), the table of contents (Markdown), the view switch (Markdown), Wrap,
+    /// and "⋯" with the active tab's menu.
     private var toolbar: some View {
         HStack(spacing: 6) {
-            // Markdown tabs only.
-            if let mode = model.activeMode {
-                CapsuleTabs(selection: Binding(get: { mode }, set: { model.setMode($0) }),
-                            tabs: [EditorMode.wysiwyg, .source],
-                            title: { Text($0 == .wysiwyg ? "WYSIWYG" : "Source") }, compact: true)
-            }
             Spacer(minLength: 0)
             // While an update waits: the same `availableUpdateVersion` as the menu bar badge, so both show together.
             if let version = updater.availableUpdateVersion {
@@ -538,15 +842,181 @@ struct PanelRootView: View {
                 .buttonStyle(RaisedButtonStyle(height: 24, horizontalPadding: 10))
                 .help("Install FlyPad \(version)")
             }
+            // Markdown tabs only.
+            if let mode = model.activeMode {
+                TOCButton(model: model)
+                ModeSwitch(selection: Binding(get: { mode }, set: { model.setMode($0) }))
+            }
             ToolbarToggle(systemImage: "arrow.turn.down.left", help: "Wrap (⌥Z)", isOn: model.wrap,
                           shortcut: KeyboardShortcut("z", modifiers: .option)) {
                 model.toggleWrap()
             }
             .disabled(model.activeMode == .wysiwyg || model.isSettingsActive)
-            ToolbarToggle(systemImage: pinned ? "pin.fill" : "pin", help: "Pin", isOn: pinned, shortcut: nil) {
-                pinned.toggle()
+            if let document = model.store.activeDocument {
+                Menu {
+                    TabMenu(model: model, document: document)
+                } label: {
+                    Image(nsImage: Self.verticalEllipsis)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .frame(width: 30, height: 24)
+                .help("More")
+                .accessibilityLabel(Text("More"))
             }
         }
+        // The same height with or without the Markdown controls (code tabs, Settings).
+        .frame(minHeight: 26)
+    }
+
+    /// "⋯" standing up: SF Symbols has no plain vertical ellipsis, and a menu's label ignores SwiftUI rotation, so the
+    /// symbol is drawn turned into a template image (tinted like the other toolbar icons).
+    private static let verticalEllipsis: NSImage = {
+        guard let symbol = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "More")?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular)) else { return NSImage() }
+        let size = symbol.size
+        let image = NSImage(size: NSSize(width: size.height, height: size.width), flipped: false) { rect in
+            let transform = NSAffineTransform()
+            transform.translateX(by: rect.width / 2, yBy: rect.height / 2)
+            transform.rotate(byDegrees: 90)
+            transform.translateX(by: -size.width / 2, yBy: -size.height / 2)
+            transform.concat()
+            symbol.draw(in: NSRect(origin: .zero, size: size))
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
+}
+
+/// The table of contents: a button that lists the active Markdown tab's headings (read from its editor when the
+/// popover opens), indented by level; a click puts the caret at that heading and scrolls to it.
+private struct TOCButton: View {
+    let model: PanelEditorModel
+    @State private var shown = false
+    @State private var headings: [TOCHeading]?
+
+    var body: some View {
+        ToolbarToggle(systemImage: "list.bullet.indent", help: "Table of Contents", isOn: shown, shortcut: nil) {
+            shown.toggle()
+        }
+        .popover(isPresented: $shown, arrowEdge: .bottom) {
+            TOCList(headings: headings) { heading in
+                shown = false
+                model.jumpToHeading(heading.index)
+            }
+            .task {
+                headings = nil
+                headings = await model.headings()
+            }
+        }
+    }
+}
+
+private struct TOCList: View {
+    /// Nil while they are read.
+    let headings: [TOCHeading]?
+    let select: (TOCHeading) -> Void
+
+    var body: some View {
+        Group {
+            if let headings, headings.isEmpty {
+                Text("No headings")
+                    .foregroundStyle(.secondary)
+                    .padding(12)
+            } else if let headings {
+                let top = headings.map(\.level).min() ?? 1
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(headings) { heading in
+                            TOCRow(heading: heading, indent: CGFloat(heading.level - top) * 12) { select(heading) }
+                        }
+                    }
+                    .padding(6)
+                }
+                // A scroll view has no height of its own: the popover would shrink to one row.
+                .frame(height: min(CGFloat(headings.count) * 24 + 12, 360))
+            } else {
+                ProgressView().controlSize(.small).padding(12)
+            }
+        }
+        .frame(minWidth: 220, maxWidth: 320)
+    }
+}
+
+private struct TOCRow: View {
+    let heading: TOCHeading
+    let indent: CGFloat
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(heading.text.isEmpty ? "Untitled heading" : heading.text)
+                .font(heading.level == 1 ? .callout.weight(.semibold) : .callout)
+                .foregroundStyle(heading.level <= 2 ? Color.primary : Color.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 8 + indent)
+                .padding(.trailing, 8)
+                .frame(height: 24)
+                .background {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(hovered ? Palette.hoverFill : .clear)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+
+/// One entry of the table of contents: the `index`-th heading of the active tab, its level (1-6) and text.
+struct TOCHeading: Identifiable, Sendable {
+    let index: Int
+    let level: Int
+    let text: String
+    var id: Int { index }
+}
+
+/// The toolbar's WYSIWYG/Source switch: a small icon-only segmented control with square corners, so it never reads
+/// as one more row of file tabs. The selected segment is a raised light square that slides between the two.
+private struct ModeSwitch: View {
+    @Binding var selection: EditorMode
+    @Namespace private var namespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach([EditorMode.wysiwyg, .source], id: \.self) { mode in
+                let selected = mode == selection
+                Button {
+                    withAnimation(reduceMotion ? nil : Motion.standard) { selection = mode }
+                } label: {
+                    Image(systemName: mode == .wysiwyg ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
+                        .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .frame(width: 26, height: 20)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(Palette.segmentFill)
+                                    .shadow(color: .black.opacity(0.15), radius: 1, y: 0.5)
+                                    .matchedGeometryEffect(id: "segment", in: namespace)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(mode == .wysiwyg ? "WYSIWYG" : "Markdown Source")
+                .accessibilityLabel(Text(mode == .wysiwyg ? "WYSIWYG" : "Markdown Source"))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.hoverFill))
     }
 }
 
@@ -559,7 +1029,7 @@ private struct EditorContainer: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
-/// A cheap card in the editor's place until its content is ready; the spinner fades in only after 150 ms, so fast
+/// Covers the editor card until its content is ready; the spinner fades in only after 150 ms, so fast
 /// loads never flash it. With a `message` (a tab that gets no editor) it shows the message instead.
 private struct PlaceholderCard: View {
     let message: String?
@@ -568,7 +1038,6 @@ private struct PlaceholderCard: View {
     var body: some View {
         Color.clear
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .modifier(GlassCard())
             .overlay {
                 if let message {
                     Text(message)

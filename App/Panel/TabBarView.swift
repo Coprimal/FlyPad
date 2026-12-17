@@ -1,15 +1,22 @@
-// The panel's tab bar: one capsule per tab (title, close button) and a New Tab button.
+// The panel's tab bar: one capsule per tab (title, close button or pin mark, right-click menu), New Tab, Minimize
+// (hides the panel) and Pin.
 import SwiftUI
 
 /// The tabs in order, scrolling sideways when they do not fit; the active one stays in view. A click selects a tab at
 /// once (the editor area switches to its placeholder in the same frame). A double-click on the empty space past the
-/// last tab calls `onResetSize`.
+/// last tab calls `onResetSize`. Each tab's frame (and the scroll view's) goes to the model, so `EditorPanel` can tell
+/// a drag on a tab (reorder) from one on the row (move the panel).
 struct TabBarView: View {
     let model: PanelEditorModel
     let onResetSize: () -> Void
+    /// Hides the panel (its tabs stay as they are).
+    let onMinimize: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(Preferences.panelPinnedKey) private var pinned = false
     /// The scroll view's width: the tabs' row is at least as wide, so the scroll view's empty space belongs to it.
     @State private var viewportWidth: CGFloat = 0
+    /// The active tab's capsule slides from the previous tab to the new one.
+    @Namespace private var activeCapsule
 
     var body: some View {
         HStack(spacing: 4) {
@@ -17,14 +24,28 @@ struct TabBarView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 2) {
                         ForEach(model.store.tabs) { document in
-                            TabItem(title: document.title, isActive: document.id == model.store.activeId,
-                                    notSaved: model.store.unsaved.contains(document.id),
-                                    missing: document.state == .missing,
-                                    select: { model.select(document.id) },
-                                    close: { model.close(document.id) })
-                                .id(document.id)
+                            let id = document.id
+                            TabItem(title: document.title, isActive: id == model.store.activeId,
+                                    notSaved: model.store.unsaved.contains(id),
+                                    missing: document.state == .missing, pinned: document.pinned,
+                                    renaming: id == model.renamingId,
+                                    renameText: document.kind == .scratch
+                                        ? document.customTitle ?? document.title : document.title,
+                                    select: { model.select(id) },
+                                    close: { model.close(id) },
+                                    commitRename: { model.commitRename(id, $0) },
+                                    cancelRename: { model.cancelRename() },
+                                    capsuleNamespace: activeCapsule)
+                                .contextMenu { TabMenu(model: model, document: document) }
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                                    model.tabFrames[id] = $0
+                                }
+                                .onDisappear { model.tabFrames[id] = nil }
+                                .id(id)
                         }
                     }
+                    // Only the capsule moves: the editor below switches at once.
+                    .animation(reduceMotion ? nil : Motion.standard, value: model.store.activeId)
                     // Each tab at its own width (as the scroll view proposes), then the row padded to the viewport.
                     .fixedSize(horizontal: true, vertical: false)
                     .frame(minWidth: viewportWidth, alignment: .leading)
@@ -32,12 +53,18 @@ struct TabBarView: View {
                     .background { ResetSizeTarget(action: onResetSize) }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.tabViewport = $0 }
                 .onChange(of: model.store.activeId) { _, id in
                     guard let id else { return }
                     withAnimation(reduceMotion ? nil : Motion.standard) { proxy.scrollTo(id) }
                 }
             }
             ToolbarToggle(systemImage: "plus", help: "New Tab (⌘T)", isOn: false, shortcut: nil) { model.newTab() }
+            ToolbarToggle(systemImage: "minus", help: "Minimize Panel", isOn: false, shortcut: nil) { onMinimize() }
+            ToolbarToggle(systemImage: pinned ? "pin.fill" : "pin",
+                          help: "Keep the panel open when you click elsewhere", isOn: pinned, shortcut: nil) {
+                pinned.toggle()
+            }
         }
     }
 }
@@ -54,7 +81,48 @@ struct ResetSizeTarget: View {
     }
 }
 
-/// One tab: its title and, on hover or when active, a close button.
+/// The right-click menu of a tab; items that do not apply are left out.
+/// A tab's actions: its right-click menu, and the toolbar's "⋯" menu for the active tab.
+struct TabMenu: View {
+    let model: PanelEditorModel
+    let document: Document
+
+    var body: some View {
+        let id = document.id
+        let isFile = document.kind == .file
+        let fileOK = isFile && document.state == .ok
+        let isScratch = document.kind == .scratch
+        let hasEditor = model.store.editorKind(document) != nil
+        if isScratch || fileOK {
+            Button("Rename…") { model.beginRename(id) }
+            Divider()
+        }
+        if isScratch {
+            Button("Save…") { model.saveAs(id) }
+        }
+        if hasEditor {
+            Button("Save As…") { model.saveAs(id) }
+            Divider()
+        }
+        Button(document.pinned ? "Unpin Tab" : "Pin Tab") { model.setPinned(id, !document.pinned) }
+        if isFile {
+            Divider()
+            Button("Copy Path") { model.copyPath(id) }
+            Button("Copy Relative Path") { model.copyRelativePath(id) }
+            if fileOK {
+                Button("Reveal in Finder") { model.revealInFinder(id) }
+            }
+        }
+        Divider()
+        Button("Close") { model.close(id) }
+            .disabled(document.pinned)
+        Button("Close Others") { model.closeOthers(id) }
+            .disabled(!model.canCloseOthers(id))
+    }
+}
+
+/// One tab: its title (a text field while it is renamed) and, on hover or when active, a close button; a pinned tab
+/// shows a pin mark instead, and has no close button.
 private struct TabItem: View {
     let title: String
     let isActive: Bool
@@ -62,56 +130,124 @@ private struct TabItem: View {
     let notSaved: Bool
     /// The file was deleted or moved away: the text is kept but never written.
     let missing: Bool
+    let pinned: Bool
+    /// Rename…: the title is a text field, prefilled with `renameText`.
+    let renaming: Bool
+    let renameText: String
     let select: () -> Void
     let close: () -> Void
+    let commitRename: (String) -> Void
+    let cancelRename: () -> Void
+    /// Shared by the tabs: one active capsule that slides between them.
+    let capsuleNamespace: Namespace.ID
     @State private var hovered = false
 
     var body: some View {
         HStack(spacing: 2) {
-            Button(action: select) {
-                HStack(spacing: 4) {
-                    Text(title)
-                        .font(.callout)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .foregroundStyle(isActive ? Color.primary : Color.secondary)
-                        .frame(maxWidth: 160, alignment: .leading)
-                    if missing {
-                        Text("Missing")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .fixedSize()
-                    } else if notSaved {
-                        Text("Not saved")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .fixedSize()
-                    }
-                }
-                .padding(.leading, 10)
-                .frame(height: 24)
-                .contentShape(Rectangle())
+            if renaming {
+                RenameField(initial: renameText, commit: commitRename, cancel: cancelRename)
+            } else {
+                titleButton
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isActive ? .isSelected : [])
-            Button(action: close) {
-                Image(systemName: "xmark")
+            if pinned {
+                Image(systemName: "pin.fill")
                     .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
                     .frame(width: 16, height: 16)
-                    .contentShape(Rectangle())
+                    .help("Pinned Tab")
+                    .accessibilityLabel(Text("Pinned"))
+                    .padding(.trailing, 4)
+            } else {
+                closeButton
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .opacity(hovered || isActive ? 1 : 0)
-            .help("Close Tab (⌘W)")
-            .accessibilityLabel(Text("Close \(title)"))
-            .padding(.trailing, 4)
         }
         .background {
-            Capsule()
-                .fill(isActive ? Palette.selectedFill : hovered ? Palette.hoverFill : .clear)
+            if isActive {
+                Capsule()
+                    .fill(Palette.selectedFill)
+                    .matchedGeometryEffect(id: "activeTab", in: capsuleNamespace)
+            } else {
+                Capsule()
+                    .fill(hovered ? Palette.hoverFill : .clear)
+            }
         }
         .animation(Motion.hover, value: hovered)
         .onHover { hovered = $0 }
+    }
+
+    private var titleButton: some View {
+        Button(action: select) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.callout)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                    .frame(maxWidth: 160, alignment: .leading)
+                if missing {
+                    Text("Missing")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize()
+                } else if notSaved {
+                    Text("Not saved")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize()
+                }
+            }
+            .padding(.leading, 10)
+            .frame(height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+
+    private var closeButton: some View {
+        Button(action: close) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .frame(width: 16, height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .opacity(hovered || isActive ? 1 : 0)
+        .help("Close Tab (⌘W)")
+        .accessibilityLabel(Text("Close \(title)"))
+        .padding(.trailing, 4)
+    }
+}
+
+/// The tab title's text field during Rename…: focused with its text selected when it appears. Return commits; Esc
+/// (`onExitCommand`, and the panel model's key monitor) or the field losing the keyboard cancels.
+private struct RenameField: View {
+    let commit: (String) -> Void
+    let cancel: () -> Void
+    @State private var text: String
+    @FocusState private var focused: Bool
+
+    init(initial: String, commit: @escaping (String) -> Void, cancel: @escaping () -> Void) {
+        self.commit = commit
+        self.cancel = cancel
+        _text = State(initialValue: initial)
+    }
+
+    var body: some View {
+        TextField("Name", text: $text)
+            .textFieldStyle(.plain)
+            .font(.callout)
+            .frame(width: 160)
+            .focused($focused)
+            .onSubmit { commit(text) }
+            .onExitCommand(perform: cancel)
+            .onChange(of: focused) { wasFocused, isFocused in
+                if wasFocused, !isFocused { cancel() }
+            }
+            // After the appearance (and the context menu closing), so the focus is not lost to them.
+            .task { focused = true }
+            .padding(.leading, 10)
+            .frame(height: 24)
     }
 }

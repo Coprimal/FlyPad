@@ -47,6 +47,10 @@ enum Palette {
         light: NSColor(srgbRed: 235 / 255, green: 235 / 255, blue: 237 / 255, alpha: 1))
     /// The 1 pt edge of cards and panels.
     static let surfaceBorder = dynamic(dark: .white.withAlphaComponent(0.08), light: .black.withAlphaComponent(0.08))
+    /// The selected segment of the panel toolbar's WYSIWYG/Source switch, over its `hoverFill` track.
+    static let segmentFill = dynamic(dark: .white.withAlphaComponent(0.2), light: .white)
+    /// The editor panel's toolbar band, between the tab row and the editor.
+    static let toolbarFill = dynamic(dark: .white.withAlphaComponent(0.05), light: .black.withAlphaComponent(0.035))
     /// The edge of a raised card: bright at the top, dim on the sides, a faint highlight at the bottom.
     static let raisedRim = LinearGradient(
         stops: [

@@ -277,6 +277,78 @@ final class DocumentIO: @unchecked Sendable {
         return nil
     }
 
+    // MARK: Rename and Save As
+
+    /// Renames a real file's tab on disk (Rename), after every write already queued. Never replaces a file: a target
+    /// that exists already (other than the same file with another case) fails. The baseline stays (same bytes).
+    /// `done(true)` on the main queue once renamed.
+    func rename(id: UUID, from: String, to: String, done: @escaping @MainActor @Sendable (Bool) -> Void) {
+        queue.async {
+            let manager = FileManager.default
+            let ok: Bool
+            if manager.fileExists(atPath: to), !Self.isSameFile(from, to) {
+                Log.io.error("rename failed from=\(from, privacy: .public) to=\(to, privacy: .public) reason=exists")
+                ok = false
+            } else {
+                do {
+                    try manager.moveItem(atPath: from, toPath: to)
+                    Log.io.notice("renamed from=\(from, privacy: .public) to=\(to, privacy: .public)")
+                    ok = true
+                } catch {
+                    Log.io.error(
+                        "rename failed from=\(from, privacy: .public) to=\(to, privacy: .public) reason=\(Self.describe(error), privacy: .public)")
+                    ok = false
+                }
+            }
+            Self.report(ok, done)
+        }
+    }
+
+    /// Writes a tab's text to `path` (Save, Save As), after every write already queued: creates the file or replaces
+    /// it (the save panel asked), LF line endings. On success the bytes become the tab's baseline, so its later edits
+    /// write the file in place; the tab's earlier disk state (damaged, pending decisions) is dropped. `done(true)` on
+    /// the main queue once written.
+    func saveFile(_ id: UUID, path: String, text: String, done: @escaping @MainActor @Sendable (Bool) -> Void) {
+        queue.async {
+            let data = Self.encode(text, crlf: false)
+            let ok: Bool
+            do {
+                try data.write(to: URL(filePath: path), options: .atomic)
+                self.baselines[id] = Baseline(data: data, crlf: false)
+                self.damaged.remove(id)
+                self.held[id] = nil
+                Log.io.notice("saved path=\(path, privacy: .public) bytes=\(data.count, privacy: .public)")
+                ok = true
+            } catch {
+                Log.io.error("save failed path=\(path, privacy: .public) reason=\(Self.describe(error), privacy: .public)")
+                ok = false
+            }
+            Self.report(ok, done)
+        }
+    }
+
+    /// An untitled tab saved as a real file: its scratch file is deleted, after every write already queued.
+    func deleteScratch(_ id: UUID) {
+        queue.async {
+            let url = self.store.scratchURL(for: id)
+            let path = url.path(percentEncoded: false)
+            guard FileManager.default.fileExists(atPath: path) else { return }
+            do {
+                try FileManager.default.removeItem(at: url)
+                Log.io.notice("deleted path=\(path, privacy: .public)")
+            } catch {
+                Log.io.error("delete failed path=\(path, privacy: .public) reason=\(Self.describe(error), privacy: .public)")
+            }
+        }
+    }
+
+    /// Both paths name the same file (a rename that only changes case on a case-insensitive volume).
+    private static func isSameFile(_ first: String, _ second: String) -> Bool {
+        var a = stat()
+        var b = stat()
+        return stat(first, &a) == 0 && stat(second, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino
+    }
+
     // MARK: Closing
 
     /// A closed untitled tab: moved to the Trash when its file holds text, else deleted. `text`: the tab's last text
