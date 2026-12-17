@@ -177,12 +177,19 @@ final class PanelEditorModel {
     }
 
     /// Switches the active Markdown tab's view. The store changes at once; the returned task is the page's answer.
+    /// The new editor gets the keyboard, so typing goes on without a click in the text.
     @discardableResult
     func setMode(_ mode: EditorMode) -> Task<Bool, Never>? {
         guard let id = store.activeId, let current = activeMode, current != mode else { return nil }
         store.setMode(id, mode == .source ? .source : .wysiwyg)
         let tabId = id.uuidString
-        return Task { await host.setMode(tabId, mode) }
+        return Task {
+            let switched = await host.setMode(tabId, mode)
+            if switched, store.activeId == id, host.container.window?.isKeyWindow == true {
+                await host.focus()
+            }
+            return switched
+        }
     }
 
     /// Wrap applies to Source mode and code tabs (WYSIWYG code blocks have their own toggle). True when it toggled.

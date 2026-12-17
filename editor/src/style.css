@@ -306,6 +306,12 @@ body {
   outline: none;
 }
 
+/* The slash menu fits in half the editor, so it fits on the caret's roomier side (Crepe's 420px
+ * list is taller than a default panel and got cut off). 72px: its tab row, padding and offset. */
+#editor .milkdown .milkdown-slash-menu .menu-groups {
+  max-height: max(96px, calc(50vh - 72px));
+}
+
 /* ---------------------------------------------------------------------------
  * Reduce Motion: nothing slides, turns or scales; the opacity fades stay. Crepe slides its block
  * handle and drop cursor between blocks (`transition: all`), turns the language chevron and scales
