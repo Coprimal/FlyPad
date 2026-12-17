@@ -6,7 +6,6 @@ import '@milkdown/crepe/theme/common/cursor.css'
 import '@milkdown/crepe/theme/common/link-tooltip.css'
 import '@milkdown/crepe/theme/common/list-item.css'
 import '@milkdown/crepe/theme/common/placeholder.css'
-import '@milkdown/crepe/theme/common/toolbar.css'
 import '@milkdown/crepe/theme/common/table.css'
 // FlyPad's variables (light and dark, after the class on html), fonts and layout; replaces a Crepe theme.
 import './style.css'

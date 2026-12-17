@@ -7,7 +7,8 @@ enum Preferences {
     static let initialToolTipDelayKey = "NSInitialToolTipDelay"
 
     /// The floating button's placement per display: a dictionary keyed by display UUID, each value
-    /// `{edge = top|bottom; xFraction = 0...1}`. Written only when the user drops the button.
+    /// `{xFraction = 0...1; yFraction = 0...1; edge = top|bottom}`. Written only when the user drops the button (or
+    /// the panel). An entry from before free placement has no `yFraction`: its `edge` is the top or bottom of the screen.
     static let buttonPlacementsKey = "buttonPlacements"
     /// The UUID of the display the button was last dropped on; missing means the main display.
     static let buttonDisplayKey = "buttonDisplay"
@@ -15,17 +16,18 @@ enum Preferences {
     /// The saved placement on the display `uuid`, or nil when none (or an unreadable one) is saved.
     static func buttonPlacement(forDisplay uuid: String) -> ButtonPlacement? {
         let all = UserDefaults.standard.dictionary(forKey: buttonPlacementsKey) ?? [:]
-        guard let entry = all[uuid] as? [String: Any],
-              let edge = (entry["edge"] as? String).flatMap(ButtonEdge.init(rawValue:)),
-              let fraction = entry["xFraction"] as? Double else { return nil }
-        return ButtonPlacement(edge: edge, xFraction: fraction)
+        guard let entry = all[uuid] as? [String: Any], let x = entry["xFraction"] as? Double,
+              let edge = (entry["edge"] as? String).flatMap(ButtonEdge.init(rawValue:)) else { return nil }
+        let y = entry["yFraction"] as? Double ?? (edge == .top ? 1 : 0)
+        return ButtonPlacement(xFraction: x, yFraction: y, edge: edge)
     }
 
     /// Saves `placement` for the display `uuid` and makes it the button's display.
     static func setButtonPlacement(_ placement: ButtonPlacement, forDisplay uuid: String) {
         let defaults = UserDefaults.standard
         var all = defaults.dictionary(forKey: buttonPlacementsKey) ?? [:]
-        all[uuid] = ["edge": placement.edge.rawValue, "xFraction": Double(placement.xFraction)]
+        all[uuid] = ["xFraction": Double(placement.xFraction), "yFraction": Double(placement.yFraction),
+                     "edge": placement.edge.rawValue]
         defaults.set(all, forKey: buttonPlacementsKey)
         defaults.set(uuid, forKey: buttonDisplayKey)
     }

@@ -46,6 +46,13 @@ final class EditorPanel: NSPanel {
     var onTabDragEnd: (() -> Void)?
     /// A middle-button click (press and release) on a tab: closes it, as in browsers.
     var onTabMiddleClick: ((UUID) -> Void)?
+    /// Files dragged from another app over the tab row: the cursor's x in the content view (SwiftUI's global space).
+    /// The hidden title bar lies over the row, so these drags reach the window, never the SwiftUI views under it.
+    var onTabRowFileDrag: ((CGFloat) -> Void)?
+    /// The file drag left the tab row, or ended.
+    var onTabRowFileDragEnd: (() -> Void)?
+    /// Files dropped on the tab row.
+    var onTabRowFileDrop: (([URL]) -> Void)?
 
     /// Movement under this, in points, between press and release keeps a press on the tab row a click.
     static let moveSlop: CGFloat = 3
@@ -84,6 +91,8 @@ final class EditorPanel: NSPanel {
         // A click reacts first: no fade on show or hide.
         animationBehavior = .none
         minSize = EdgeSnap.minPanelSize
+        // Files dropped on the tab row; the editor's web view takes its own.
+        registerForDraggedTypes([.fileURL])
     }
 
     override var canBecomeKey: Bool { true }
@@ -229,6 +238,41 @@ final class EditorPanel: NSPanel {
         return point.y >= contentLayoutRect.maxY
             && (point.y >= frame.height - insets.top || point.x < insets.leading
                 || point.x > frame.width - insets.trailing)
+    }
+
+    // MARK: Files dropped on the tab row
+
+    private static let fileURLsOnly: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+
+    @objc func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { tabRowFileDrag(sender) }
+
+    @objc func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { tabRowFileDrag(sender) }
+
+    @objc func draggingExited(_ sender: NSDraggingInfo?) { onTabRowFileDragEnd?() }
+
+    /// A drag cancelled over the row (Esc) gets no exit: the line goes here too.
+    @objc func draggingEnded(_ sender: NSDraggingInfo) { onTabRowFileDragEnd?() }
+
+    @objc func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: Self.fileURLsOnly)
+            as? [URL] ?? []
+        guard isInTabRow(sender.draggingLocation), !urls.isEmpty else {
+            onTabRowFileDragEnd?()
+            return false
+        }
+        onTabRowFileDrop?(urls)
+        return true
+    }
+
+    /// Copy over the tab row when the drag carries files (the model marks where their tabs open); nothing elsewhere.
+    private func tabRowFileDrag(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard isInTabRow(sender.draggingLocation),
+              sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: Self.fileURLsOnly) else {
+            onTabRowFileDragEnd?()
+            return []
+        }
+        onTabRowFileDrag?(contentPoint(sender.draggingLocation).x)
+        return .copy
     }
 
     /// The hidden title bar's double-click action (the user's "Double-click a window's title bar" setting) does

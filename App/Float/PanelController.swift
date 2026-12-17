@@ -33,6 +33,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var outsidePress: CGPoint?
     /// The panel's and the button's origins when a drag on the tab row, or on the button with the panel open, started.
     private var moveStart: (panel: CGPoint, button: CGPoint)?
+    /// The button's side of the panel while the tab row moves it.
+    private var moveEdge: ButtonEdge?
 
     init(button: FloatingButton, updater: Updater) {
         self.button = button
@@ -52,6 +54,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.onTabDrag = { [weak self] x in self?.editor.dragTab(toX: x) }
         panel.onTabDragEnd = { [weak self] in self?.editor.endTabDrag() }
         panel.onTabMiddleClick = { [weak self] id in self?.editor.close(id) }
+        panel.onTabRowFileDrag = { [weak self] x in self?.editor.tabDropMoved(toX: x) }
+        panel.onTabRowFileDragEnd = { [weak self] in self?.editor.tabDropEnded() }
+        panel.onTabRowFileDrop = { [weak self] urls in self?.editor.dropOnTabRow(urls) }
         panel.liveResizeFrame = { [weak self] proposed in
             guard let self else { return proposed }
             return EdgeSnap.liveResizedPanelFrame(proposed, button: self.button.frame, edge: self.button.edge,
@@ -122,26 +127,33 @@ final class PanelController: NSObject, NSWindowDelegate {
         Log.panel.notice("panel move started")
     }
 
-    /// The panel follows the cursor. The button keeps its sideways offset and sits on the panel's side that faces the
-    /// nearer screen edge (above it in the upper half, below it in the lower half), so a drop snaps the button, and
-    /// the panel with it, to the edge the panel was dragged towards.
+    /// The panel follows the cursor, anywhere on the screen. The button goes along centred on it, on the panel's side
+    /// that faces the nearer screen edge, or the other side when only that one has room (`EdgeSnap.edge(forPanel:)`):
+    /// where it has to be for the panel to open there again.
     private func move(by offset: CGVector) {
         guard let start = moveStart else { return }
         panel.setFrameOrigin(CGPoint(x: start.panel.x + offset.dx, y: start.panel.y + offset.dy))
         let frame = panel.frame
-        let mouse = NSEvent.mouseLocation
-        let visible = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }?.visibleFrame
-            ?? button.visibleFrame
-        let buttonY = frame.midY > visible.midY
+        let edge = EdgeSnap.edge(forPanel: frame, buttonHeight: FloatingButton.size.height, in: screenUnderCursor)
+        moveEdge = edge
+        let buttonY = edge == .top
             ? frame.maxY + EdgeSnap.panelGap
             : frame.minY - EdgeSnap.panelGap - FloatingButton.size.height
-        button.drag(to: CGPoint(x: start.button.x + offset.dx, y: buttonY))
+        button.drag(to: CGPoint(x: frame.midX - FloatingButton.size.width / 2, y: buttonY))
     }
 
-    /// The button snaps to the nearer edge (and saves it); the panel opens at it again.
+    /// The visible frame of the screen under the cursor (the button's while the cursor is off every screen).
+    private var screenUnderCursor: CGRect {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }?.visibleFrame ?? button.visibleFrame
+    }
+
+    /// The button stays where it went, on the panel's side it took (and saves both); the panel opens at it again,
+    /// which keeps it where it was dropped unless the button had to be kept inside the screen.
     private func moveEnded() {
         moveStart = nil
-        button.drop()
+        button.drop(edge: moveEdge)
+        moveEdge = nil
         let frame = anchoredFrame()
         panel.setFrame(frame, display: true)
         Log.panel.notice("panel moved frame=\(NSStringFromRect(frame), privacy: .public)")
@@ -155,21 +167,18 @@ final class PanelController: NSObject, NSWindowDelegate {
         Log.panel.notice("button drag panelVisible=\(self.panel.isVisible, privacy: .public)")
     }
 
-    /// The panel keeps its sideways offset from the button and sits on the button's side that faces the middle of
-    /// the screen (above it in the lower half, below it in the upper half), as it will once the button snaps.
+    /// The panel opens at the button as it goes: on its side that faces the middle of the screen (above it in the
+    /// lower half, below it in the upper half), as it will once the button is dropped.
     func buttonDragged() {
-        guard let start = moveStart, panel.isVisible else { return }
-        let buttonFrame = button.frame
-        let mouse = NSEvent.mouseLocation
-        let visible = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }?.visibleFrame
-            ?? button.visibleFrame
-        let y = buttonFrame.midY > visible.midY
-            ? buttonFrame.minY - EdgeSnap.panelGap - panel.frame.height
-            : buttonFrame.maxY + EdgeSnap.panelGap
-        panel.setFrameOrigin(CGPoint(x: start.panel.x + buttonFrame.minX - start.button.x, y: y))
+        guard moveStart != nil, panel.isVisible else { return }
+        let visible = screenUnderCursor
+        let frame = EdgeSnap.panelFrame(size: Preferences.panelSize ?? EdgeSnap.defaultPanelSize,
+                                        button: button.frame,
+                                        edge: EdgeSnap.edge(forButton: button.frame, in: visible), in: visible)
+        panel.setFrame(frame, display: true)
     }
 
-    /// The button snapped to an edge (`FloatingButton.drop`): an open panel opens at it again.
+    /// The button was dropped (`FloatingButton.drop`): an open panel opens at it again.
     func buttonDropped() {
         guard moveStart != nil else { return }
         moveStart = nil

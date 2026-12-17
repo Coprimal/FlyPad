@@ -1,19 +1,20 @@
 import CoreGraphics
 
-/// The screen edge the floating button sits on.
+/// The button's side of the panel: `.bottom` opens the panel above the button, `.top` below it.
 enum ButtonEdge: String, Codable, Sendable {
     case top
     case bottom
 }
 
-/// Where the floating button sits on one display: its edge and its x position along that edge,
-/// 0 at the left end of the track and 1 at the right end.
+/// Where the floating button sits on one display, anywhere on it: its x and y positions along the visible frame,
+/// 0 at the left (bottom) end of the track and 1 at the right (top) end, and its side of the panel.
 struct ButtonPlacement: Equatable, Codable, Sendable {
-    var edge: ButtonEdge
     var xFraction: CGFloat
+    var yFraction: CGFloat
+    var edge: ButtonEdge
 
     /// Bottom-right.
-    static let defaultPlacement = ButtonPlacement(edge: .bottom, xFraction: 1)
+    static let defaultPlacement = ButtonPlacement(xFraction: 1, yFraction: 0, edge: .bottom)
 }
 
 /// Pure placement math for the floating button and its panel. All rects are in AppKit screen
@@ -29,25 +30,40 @@ enum EdgeSnap {
     /// The panel's size until the user resizes it, and after a double-click on the empty part of its tab row.
     static let defaultPanelSize = CGSize(width: 520, height: 420)
 
-    /// The button's frame for `placement`, with the x fraction clamped to 0...1.
+    /// The button's frame for `placement`, with both fractions clamped to 0...1.
     static func buttonFrame(for placement: ButtonPlacement, buttonSize: CGSize, in visible: CGRect) -> CGRect {
-        let track = xTrack(buttonWidth: buttonSize.width, in: visible)
-        let fraction = min(max(placement.xFraction, 0), 1)
-        let x = track.minX + fraction * track.length
-        let y = switch placement.edge {
-        case .bottom: visible.minY + screenInset
-        case .top: visible.maxY - screenInset - buttonSize.height
-        }
+        let xTrack = track(min: visible.minX, max: visible.maxX, length: buttonSize.width)
+        let yTrack = track(min: visible.minY, max: visible.maxY, length: buttonSize.height)
+        let x = xTrack.start + min(max(placement.xFraction, 0), 1) * xTrack.length
+        let y = yTrack.start + min(max(placement.yFraction, 0), 1) * yTrack.length
         return CGRect(x: x, y: y, width: buttonSize.width, height: buttonSize.height)
     }
 
-    /// The placement for a button dropped at `frame`: the nearer of the top and bottom edges, and the
-    /// x fraction of the frame along the track (clamped to 0...1).
-    static func snap(droppedFrame frame: CGRect, in visible: CGRect) -> ButtonPlacement {
-        let edge: ButtonEdge = frame.midY >= visible.midY ? .top : .bottom
-        let track = xTrack(buttonWidth: frame.width, in: visible)
-        let fraction = track.length > 0 ? (frame.minX - track.minX) / track.length : 0
-        return ButtonPlacement(edge: edge, xFraction: min(max(fraction, 0), 1))
+    /// The placement for a button dropped at `frame`: where it is, kept `screenInset` inside `visible`, on `edge` (when
+    /// nil, the side `edge(forButton:in:)` gives).
+    static func placement(droppedFrame frame: CGRect, in visible: CGRect, edge: ButtonEdge? = nil) -> ButtonPlacement {
+        let xTrack = track(min: visible.minX, max: visible.maxX, length: frame.width)
+        let yTrack = track(min: visible.minY, max: visible.maxY, length: frame.height)
+        let x = xTrack.length > 0 ? (frame.minX - xTrack.start) / xTrack.length : 0
+        let y = yTrack.length > 0 ? (frame.minY - yTrack.start) / yTrack.length : 0
+        return ButtonPlacement(xFraction: min(max(x, 0), 1), yFraction: min(max(y, 0), 1),
+                               edge: edge ?? Self.edge(forButton: frame, in: visible))
+    }
+
+    /// The button's side of the panel for a button at `button`: the panel opens towards the screen's larger half.
+    static func edge(forButton button: CGRect, in visible: CGRect) -> ButtonEdge {
+        button.midY >= visible.midY ? .top : .bottom
+    }
+
+    /// The button's side of a panel moved to `panel`: the side facing the nearer screen edge (above the panel in the
+    /// upper half, below it in the lower half), or the other one when only that one has room for a button of
+    /// `buttonHeight` inside `visible`, `screenInset` from its edges. So the panel opens where it was dropped.
+    static func edge(forPanel panel: CGRect, buttonHeight: CGFloat, in visible: CGRect) -> ButtonEdge {
+        let area = visible.insetBy(dx: screenInset, dy: screenInset)
+        let fitsAbove = panel.maxY + panelGap + buttonHeight <= area.maxY
+        let fitsBelow = panel.minY - panelGap - buttonHeight >= area.minY
+        let above = panel.midY > visible.midY ? fitsAbove || !fitsBelow : fitsAbove && !fitsBelow
+        return above ? .top : .bottom
     }
 
     /// The panel's frame for a wanted `size`, anchored to `button` on `edge`: it opens upward from a
@@ -106,10 +122,10 @@ enum EdgeSnap {
         return area.width >= minPanelSize.width && area.height >= minPanelSize.height ? area : visible
     }
 
-    /// The span the button's left edge can move along.
-    private static func xTrack(buttonWidth: CGFloat, in visible: CGRect) -> (minX: CGFloat, length: CGFloat) {
-        let minX = visible.minX + screenInset
-        let maxX = visible.maxX - screenInset - buttonWidth
-        return (minX, max(maxX - minX, 0))
+    /// The span the button's left (bottom) edge can move along, between `min` and `max`.
+    private static func track(min: CGFloat, max: CGFloat, length: CGFloat) -> (start: CGFloat, length: CGFloat) {
+        let low = min + screenInset
+        let high = max - screenInset - length
+        return (low, Swift.max(high - low, 0))
     }
 }

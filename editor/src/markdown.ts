@@ -1,5 +1,5 @@
 // The WYSIWYG Markdown editor: Crepe built with only the features FlyPad uses (no Latex/KaTeX,
-// ImageBlock, TopBar or AI), the edit gate, and the serialisation mitigation.
+// ImageBlock, TopBar, AI or the toolbar over a selection), the edit gate, and the serialisation mitigation.
 import { languages } from '@codemirror/language-data'
 import { gutters } from '@codemirror/view'
 import { remarkStringifyOptionsCtx, transactionOriginMeta } from '@milkdown/kit/core'
@@ -16,7 +16,6 @@ import { linkTooltip } from '@milkdown/crepe/feature/link-tooltip'
 import { listItem } from '@milkdown/crepe/feature/list-item'
 import { placeholder } from '@milkdown/crepe/feature/placeholder'
 import { table } from '@milkdown/crepe/feature/table'
-import { toolbar } from '@milkdown/crepe/feature/toolbar'
 import { blockWrap } from './block-wrap'
 import { codeTheme } from './code'
 
@@ -187,7 +186,6 @@ export async function createMarkdownEditor(
     .addFeature(linkTooltip)
     .addFeature(blockEdit)
     .addFeature(placeholder)
-    .addFeature(toolbar)
     // The gutter is transparent over the block's tint (style.css): it scrolls along so no text shows under it.
     .addFeature(codeMirror, { languages, theme: codeTheme(dark), extensions: [...blockWrap, gutters({ fixed: false })] })
     .addFeature(table)

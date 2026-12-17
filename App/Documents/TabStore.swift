@@ -120,11 +120,11 @@ final class TabStore {
         return document.id
     }
 
-    /// A real file's tab, made active: the open tab whose path resolves to the same file, else a new tab at the end
-    /// whose text is read on DocumentIO's queue like a restored one (same size limit and reasons, so a file that cannot
+    /// A real file's tab, made active: the open tab whose path resolves to the same file (left where it is), else a new
+    /// tab at `index` (kept after the pinned tabs; the end when nil) whose text is read on DocumentIO's queue like a restored one (same size limit and reasons, so a file that cannot
     /// be read becomes `unavailable` and gets no editor). Reading never writes: a write needs a later user edit.
     @discardableResult
-    func open(_ url: URL) -> UUID {
+    func open(_ url: URL, at index: Int? = nil) -> UUID {
         let path = url.standardized.path(percentEncoded: false)
         let resolved = Self.resolvedPath(path)
         if let existing = tabs.first(where: { $0.kind == .file && $0.path.map(Self.resolvedPath) == resolved }) {
@@ -136,7 +136,11 @@ final class TabStore {
         var document = Document(kind: .file, path: path, title: url.lastPathComponent)
         if editorKind(document) == .markdown { document.mode = Preferences.defaultMarkdownMode }
         let id = document.id
-        tabs.append(document)
+        if let index {
+            tabs.insert(document, at: min(max(index, tabs.filter(\.pinned).count), tabs.count))
+        } else {
+            tabs.append(document)
+        }
         activeId = id
         Log.tabs.notice("open path=\(path, privacy: .public) tabId=\(id.uuidString, privacy: .public)")
         let io = io

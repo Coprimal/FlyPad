@@ -54,6 +54,16 @@ struct TabBarView: View {
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.tabViewport = $0 }
+                // Files from another app dragged over the row (`EditorPanel`): a line shows where their tabs open.
+                .overlay(alignment: .leading) {
+                    if let drop = model.tabDrop {
+                        Capsule()
+                            .fill(Color.accentColor)
+                            .frame(width: 2, height: 20)
+                            .offset(x: drop.x - model.tabViewport.minX - 1)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .onChange(of: model.store.activeId) { _, id in
                     guard let id else { return }
                     withAnimation(reduceMotion ? nil : Motion.standard) { proxy.scrollTo(id) }

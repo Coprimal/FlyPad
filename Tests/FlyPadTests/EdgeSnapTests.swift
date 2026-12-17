@@ -8,16 +8,28 @@ private let visible = CGRect(x: 100, y: 50, width: 1000, height: 700)
 private let buttonSize = CGSize(width: 40, height: 40)
 
 @Suite struct EdgeSnapTests {
-    @Test func aDropSnapsToTheNearerEdgeWithTheXClamped() {
-        let nearTop = EdgeSnap.snap(droppedFrame: CGRect(x: 2000, y: 420, width: 40, height: 40), in: visible)
-        #expect(nearTop == ButtonPlacement(edge: .top, xFraction: 1))
-        #expect(EdgeSnap.buttonFrame(for: nearTop, buttonSize: buttonSize, in: visible)
-            == CGRect(x: 1044, y: 694, width: 40, height: 40))
+    @Test func aDropStaysWhereItIsKeptInsideTheScreen() {
+        // y track: 66...694 (628 long), so y 380 is its middle.
+        let middleRight = EdgeSnap.placement(droppedFrame: CGRect(x: 2000, y: 380, width: 40, height: 40), in: visible)
+        #expect(middleRight == ButtonPlacement(xFraction: 1, yFraction: 0.5, edge: .top))
+        #expect(EdgeSnap.buttonFrame(for: middleRight, buttonSize: buttonSize, in: visible)
+            == CGRect(x: 1044, y: 380, width: 40, height: 40))
 
-        let nearBottom = EdgeSnap.snap(droppedFrame: CGRect(x: 0, y: 340, width: 40, height: 40), in: visible)
-        #expect(nearBottom == ButtonPlacement(edge: .bottom, xFraction: 0))
-        #expect(EdgeSnap.buttonFrame(for: nearBottom, buttonSize: buttonSize, in: visible)
+        let offBottomLeft = EdgeSnap.placement(droppedFrame: CGRect(x: 0, y: -100, width: 40, height: 40), in: visible)
+        #expect(offBottomLeft == ButtonPlacement(xFraction: 0, yFraction: 0, edge: .bottom))
+        #expect(EdgeSnap.buttonFrame(for: offBottomLeft, buttonSize: buttonSize, in: visible)
             == CGRect(x: 116, y: 66, width: 40, height: 40))
+    }
+
+    @Test func thePanelOpensTowardsTheScreensLargerHalf() {
+        // Centre 400: a button at y 380 (centre 400) opens the panel below it, one at 300 above it.
+        let upper = CGRect(x: 600, y: 380, width: 40, height: 40)
+        #expect(EdgeSnap.edge(forButton: upper, in: visible) == .top)
+        #expect(EdgeSnap.edge(forButton: CGRect(x: 600, y: 300, width: 40, height: 40), in: visible) == .bottom)
+
+        // Below the button, capped by the room under it (380 - 8 - 66 = 306).
+        let panel = EdgeSnap.panelFrame(size: CGSize(width: 520, height: 420), button: upper, edge: .top, in: visible)
+        #expect(panel == CGRect(x: 360, y: 66, width: 520, height: 306))
     }
 
     @Test func aBottomRightButtonOpensThePanelAboveKeptOffTheRightEdge() {
@@ -34,7 +46,7 @@ private let buttonSize = CGSize(width: 40, height: 40)
     }
 
     @Test func aTopLeftButtonOpensThePanelBelowKeptOffTheLeftAndBottomEdges() {
-        let button = EdgeSnap.buttonFrame(for: ButtonPlacement(edge: .top, xFraction: 0), buttonSize: buttonSize, in: visible)
+        let button = EdgeSnap.buttonFrame(for: ButtonPlacement(xFraction: 0, yFraction: 1, edge: .top), buttonSize: buttonSize, in: visible)
         #expect(button == CGRect(x: 116, y: 694, width: 40, height: 40))
 
         // Too tall: the height is capped by the room below the button, the top edge stays below it.

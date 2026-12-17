@@ -38,6 +38,9 @@ final class PanelEditorModel {
     @ObservationIgnored var tabViewport: CGRect = .zero
     /// The tab being dragged to a new place, with its index and every tab's middle when the drag started.
     @ObservationIgnored private var tabDrag: (id: UUID, from: Int, midXs: [CGFloat], tabs: [Document])?
+    /// Files dragged from another app over the tab row: the index their tabs would open at, and the x (the panel's
+    /// content, like `tabFrames`) of the line that marks it.
+    private(set) var tabDrop: (index: Int, x: CGFloat)?
 
     @ObservationIgnored let host = EditorHost()
     @ObservationIgnored var onEscape: (() -> Void)?
@@ -132,12 +135,53 @@ final class PanelEditorModel {
         if store.activeId != previous { activeTabChanged() }
     }
 
-    /// Dropped files (and Debug's `open`), in order: each gets its tab (or its open tab), the last one is shown. The
-    /// tab and its placeholder show at once; the file is read off the main thread.
-    func open(_ urls: [URL]) {
+    /// Dropped files (and Debug's `open`), in order: each gets its tab (or its open tab), the last one is shown. New
+    /// tabs open from `index` on (dropped on the tab row), else at the end. The tab and its placeholder show at once;
+    /// the file is read off the main thread.
+    func open(_ urls: [URL], at index: Int? = nil) {
         let previous = store.activeId
-        for url in urls { store.open(url) }
+        var next = index
+        for url in urls {
+            let count = store.tabs.count
+            let id = store.open(url, at: next)
+            // A new tab: the next one goes right after it.
+            if next != nil, store.tabs.count > count { next = store.index(of: id).map { $0 + 1 } }
+        }
         if store.activeId != previous { activeTabChanged() }
+    }
+
+    // MARK: Files dropped on the tab row
+
+    /// Files dragged over the tab row with the cursor at `x` (the panel's content): where their tabs would open, and
+    /// the line between the tabs there.
+    func tabDropMoved(toX x: CGFloat) {
+        let tabs = store.tabs
+        let index = TabOrder.insertionIndex(cursorX: x, midXs: tabs.map { tabFrames[$0.id]?.midX ?? 0 }, tabs: tabs)
+        // Halfway into the 2 pt gap before the tab at `index`, or just past the last tab.
+        let lineX = if index < tabs.count, let frame = tabFrames[tabs[index].id] {
+            frame.minX - 1
+        } else if let last = tabs.last, let frame = tabFrames[last.id] {
+            frame.maxX + 1
+        } else {
+            tabViewport.minX + 1
+        }
+        // Inside the row's visible part: before the first tab, the gap is left of the scroll view's edge.
+        let x = min(max(lineX, tabViewport.minX + 1), tabViewport.maxX - 1)
+        if tabDrop?.index != index || tabDrop?.x != x { tabDrop = (index, x) }
+    }
+
+    /// The drag left the tab row, or was dropped.
+    func tabDropEnded() {
+        if tabDrop != nil { tabDrop = nil }
+    }
+
+    /// Files dropped on the tab row: they open where the line was.
+    func dropOnTabRow(_ urls: [URL]) {
+        let index = tabDrop?.index
+        tabDropEnded()
+        guard !urls.isEmpty else { return }
+        Log.tabs.notice("files dropped on tab row count=\(urls.count, privacy: .public) index=\(index ?? -1, privacy: .public)")
+        open(urls, at: index)
     }
 
     /// ⌘1-⌘8 select that tab, ⌘9 the last one (as in Safari).
@@ -775,8 +819,8 @@ private struct TabKey: Sendable {
     }
 }
 
-/// The tab bar (with New Tab, Minimize and Pin), a hairline, the toolbar card (TOC, WYSIWYG/Source, Wrap, More) and the editor on
-/// its own card. The tab row starts 8 pt under the panel's top edge, over the hidden title bar (the top safe area is
+/// The tab bar (with New Tab, Minimize and Pin), a hairline, the toolbar band (the file's path, TOC, WYSIWYG/Source, Wrap,
+/// More), a hairline and the editor, both edge to edge. The tab row starts 8 pt under the panel's top edge, over the hidden title bar (the top safe area is
 /// ignored); a double-click on its empty space (not on a tab or a button) resets the size. Until the active tab is
 /// ready a placeholder covers the (transparent) web view; a new one per tab, so its spinner delay restarts at each
 /// switch.
@@ -786,9 +830,6 @@ struct PanelRootView: View {
     static let tabRowInsets = EdgeInsets(top: 8, leading: 10, bottom: 6, trailing: 10)
     /// The tab row with its insets (its tabs and buttons are 24 pt tall): a drag there moves the panel.
     static let tabRowBandHeight = tabRowInsets.top + 24 + tabRowInsets.bottom
-    private static let editorShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-    /// The toolbar's card: a step smaller radius than the editor's.
-    private static let toolbarShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
     let model: PanelEditorModel
     let updater: Updater
@@ -805,14 +846,15 @@ struct PanelRootView: View {
             Rectangle()
                 .fill(Palette.surfaceBorder)
                 .frame(height: 1)
-            // The toolbar on a card of its own, lined up with the editor card below it.
+            // The toolbar band, edge to edge, its content lined up with the tab row's.
             toolbar
-                .padding(.horizontal, 6)
+                .padding(.leading, Self.tabRowInsets.leading)
+                .padding(.trailing, 6)
                 .padding(.vertical, 4)
-                .background(Self.toolbarShape.fill(Palette.toolbarFill))
-                .overlay(Self.toolbarShape.strokeBorder(Palette.surfaceBorder, lineWidth: 1).allowsHitTesting(false))
-                .padding(.horizontal, 4)
-                .padding(.top, 4)
+                .background(Palette.toolbarFill)
+            Rectangle()
+                .fill(Palette.surfaceBorder)
+                .frame(height: 1)
             ZStack {
                 // Kept in the hierarchy while Settings shows, so switching back is instant.
                 EditorContainer(host: model.host)
@@ -828,26 +870,30 @@ struct PanelRootView: View {
                         .id(activeId)
                 }
             }
-            // The editor (and its placeholder) on a card of its own; Settings keeps its glass cards on the panel.
+            // The editor (and its placeholder) edge to edge, to the panel's sides and bottom; Settings keeps its glass
+            // cards on the panel.
             .background {
-                if !model.isSettingsActive { Self.editorShape.fill(Palette.surface) }
+                if !model.isSettingsActive { Palette.surface }
             }
-            .overlay {
-                if !model.isSettingsActive {
-                    Self.editorShape.strokeBorder(Palette.surfaceBorder, lineWidth: 1).allowsHitTesting(false)
-                }
-            }
-            .clipShape(model.isSettingsActive ? AnyShape(Rectangle()) : AnyShape(Self.editorShape))
-            .padding(model.isSettingsActive ? 0 : 4)
+            .clipped()
         }
         // Up to the panel's top edge: the hidden title bar would leave an empty band over the tabs.
         .ignoresSafeArea(.container, edges: .top)
     }
 
-    /// Right-aligned: Update (while one waits), the table of contents (Markdown), the view switch (Markdown), Wrap,
-    /// and "⋯" with the active tab's menu.
+    /// Left: the active file's path ("~/…" under the home folder; none for an untitled tab or Settings). Right-aligned:
+    /// Update (while one waits), the table of contents (Markdown), the view switch (Markdown), Wrap, and "⋯" with the
+    /// active tab's menu.
     private var toolbar: some View {
         HStack(spacing: 6) {
+            if let path = model.store.activeDocument?.path {
+                Text((path as NSString).abbreviatingWithTildeInPath)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(path)
+            }
             Spacer(minLength: 0)
             // While an update waits: the same `availableUpdateVersion` as the menu bar badge, so both show together.
             if let version = updater.availableUpdateVersion {
@@ -1037,7 +1083,9 @@ private struct ModeSwitch: View {
             }
         }
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.hoverFill))
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.segmentTrack))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .strokeBorder(Palette.surfaceBorder, lineWidth: 1).allowsHitTesting(false))
     }
 }
 

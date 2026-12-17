@@ -2,7 +2,7 @@
  * Imported after Crepe's common theme files (src/main.ts), in place of a Crepe theme: the Crepe
  * variables are set here on html (light by default, `html.dark` for dark; `window.flypad.setTheme`
  * switches the class), so code tabs outside `.milkdown` use them too.
- * The page itself is transparent so the glass shows; popups (menus, toolbar, tooltips, the language
+ * The page itself is transparent so the glass shows; popups (menus, tooltips, the language
  * list) stay opaque. No url(): the page loads no fonts or images (CSP font-src 'self'). */
 
 :root {
@@ -182,6 +182,11 @@ body {
 
 #editor .milkdown .ProseMirror > :first-child {
   margin-top: 0;
+}
+
+/* Crepe's 40px is for a full page: the 4px bar and a short gap. */
+#editor .milkdown .ProseMirror blockquote {
+  padding-left: 16px;
 }
 
 /* Code blocks: a subtle tint over the glass; the CodeMirror inside stays transparent (below). */

@@ -1,12 +1,12 @@
-// The floating button: a small always-on-top panel on the bottom or top screen edge that opens the editor panel.
+// The floating button: a small always-on-top panel, anywhere on the screen, that opens the editor panel.
 import AppKit
 import ImageIO
 import os
 
 /// The floating button: a borderless, non-activating panel showing the logo on a light disc, on every Space and over
 /// full-screen apps. A press that moves less than `clickSlop` is a click (`onClick`); a longer one drags the button
-/// freely (`onDragStart` fires once), and on mouse-up it snaps to the nearer edge of the screen under the cursor
-/// (`EdgeSnap`) and saves the placement for that display (`Preferences`). It sits on the display it was last dropped
+/// freely (`onDragStart` fires once), and on mouse-up it stays where it was dropped, kept inside the screen under the
+/// cursor (`EdgeSnap`), and saves the placement for that display (`Preferences`). It sits on the display it was last dropped
 /// on, or on the main display (bottom-right by default), and is re-placed when the screens change.
 ///
 /// Static: the picture is rendered once into a bitmap held by one layer; no timer, no animation.
@@ -22,12 +22,12 @@ final class FloatingButton: NSObject {
     var onDragStart: (() -> Void)?
     /// The dragged button followed the cursor (not called while the panel's tab row moves it).
     var onDragMove: (() -> Void)?
-    /// The dragged button was dropped and snapped to an edge.
+    /// The dragged button was dropped.
     var onDragEnd: (() -> Void)?
 
     /// The button's frame in screen coordinates.
     var frame: CGRect { panel.frame }
-    /// The edge the button sits on (as last placed or snapped).
+    /// The button's side of the panel (as last placed or dropped).
     private(set) var edge: ButtonEdge = ButtonPlacement.defaultPlacement.edge
     /// The visible frame of the screen the button sits on.
     private(set) var visibleFrame: CGRect = .zero
@@ -161,10 +161,11 @@ final class FloatingButton: NSObject {
         panel.setFrameOrigin(frame.origin)
     }
 
-    /// Snaps to the nearer edge of the screen under the cursor and saves the placement for that display.
-    func drop() {
+    /// Stays where it is, kept `EdgeSnap.screenInset` inside the screen under the cursor, on `edge` of the panel (when
+    /// nil, the side facing the screen's middle), and saves the placement for that display.
+    func drop(edge: ButtonEdge? = nil) {
         guard let screen = screenUnderCursor() ?? NSScreen.screens.first else { return }
-        let placement = EdgeSnap.snap(droppedFrame: panel.frame, in: screen.visibleFrame)
+        let placement = EdgeSnap.placement(droppedFrame: panel.frame, in: screen.visibleFrame, edge: edge)
         if let uuid = screen.displayUUID {
             Preferences.setButtonPlacement(placement, forDisplay: uuid)
         }

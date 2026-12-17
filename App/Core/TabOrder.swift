@@ -50,4 +50,11 @@ enum TabOrder {
         let before = range.filter { $0 != index && midXs[$0] < x }.count
         return range.lowerBound + before
     }
+
+    /// The index a new tab (never pinned) dropped with the cursor at `x` goes to: after the pinned tabs, plus the
+    /// number of unpinned tabs whose middle is left of the cursor. `midXs` are the tabs' middles, one per tab.
+    static func insertionIndex(cursorX x: CGFloat, midXs: [CGFloat], tabs: [Document]) -> Int {
+        let pinnedCount = tabs.filter(\.pinned).count
+        return pinnedCount + (pinnedCount..<tabs.count).filter { midXs[$0] < x }.count
+    }
 }
