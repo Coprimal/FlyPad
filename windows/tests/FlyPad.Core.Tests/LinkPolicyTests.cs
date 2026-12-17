@@ -20,6 +20,14 @@ public class LinkPolicyTests
         Assert.Equal(new LinkPolicy.Decision.Refuse("flypad-x"), LinkPolicy.Decide("flypad-x://open?path=/tmp"));
     }
 
+    // The allowed fields together: cc and subject open.
+    [Fact]
+    public void MailLinkWithCcAndSubjectOpens()
+    {
+        var open = Assert.IsType<LinkPolicy.Decision.Open>(LinkPolicy.Decide("mailto:a@b.c?cc=d@e.f&subject=Hi"));
+        Assert.Equal("mailto:a@b.c?cc=d@e.f&subject=Hi", open.Url.OriginalString);
+    }
+
     // Not in the Swift tests: Foundation's URL takes the link as it is, System.Uri only in RFC 6068's equivalent form.
     [Fact]
     public void MailLinkToSeveralAddressesOpens()
@@ -47,6 +55,8 @@ public class LinkPolicyTests
     [InlineData("mailto:a@b.c?cc=d%40e.f")]
     [InlineData("mailto:a%26b@c.d")]
     [InlineData("mailto:a@b.c#?attach=x")]
+    [InlineData("mailto:a@b.c?subject=x;attach=y")]
+    [InlineData("mailto:a@b.c?subject=x?attach=y")]
     public void MailLinkWithOtherFieldsIsRefused(string href) =>
         Assert.Equal(new LinkPolicy.Decision.Refuse("mailto"), LinkPolicy.Decide(href));
 }

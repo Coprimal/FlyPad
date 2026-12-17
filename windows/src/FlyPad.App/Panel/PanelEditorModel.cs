@@ -22,17 +22,19 @@ internal enum CloseAnswer { Save, DontSave, Cancel }
 /// </summary>
 internal sealed class PanelEditorModel : IDisposable
 {
-    /// <summary>Close and new-tab keys from the page (untrusted) closer together than this are ignored: no person types
-    /// them that fast, and the shim already drops auto-repeats.</summary>
+    /// <summary>Close, new-tab and save keys from the page (untrusted) closer together than this are ignored: no person
+    /// types them that fast, and the shim already drops auto-repeats.</summary>
     private static readonly TimeSpan PageKeyInterval = TimeSpan.FromMilliseconds(100);
 
     private readonly SettingsService _settings;
     /// <summary>Tabs whose "Save changes?" dialog is up or queued.</summary>
     private readonly HashSet<Guid> _confirmingClose = [];
-    /// <summary>When the page last sent each of <c>t</c> and <c>w</c> (Stopwatch ticks).</summary>
+    /// <summary>When the page last sent each of <c>t</c>, <c>w</c> and <c>s</c> (Stopwatch ticks).</summary>
     private readonly Dictionary<string, long> _lastPageKey = new(StringComparer.Ordinal);
     /// <summary>The last queued host step; the next one starts after it.</summary>
     private Task _tail = Task.CompletedTask;
+    /// <summary>A save dialog is up: another Save… or Save As… is skipped until it closed (no stacked pickers).</summary>
+    private bool _saveDialogOpen;
     /// <summary>The tab a show or a switch waits for.</summary>
     private Guid? _pendingTab;
     private bool _focusOnReady;
@@ -106,6 +108,9 @@ internal sealed class PanelEditorModel : IDisposable
 
     /// <summary>The save dialog for a tab: the path chosen, or null when cancelled.</summary>
     public Func<Document, EditorTabKind, Task<string?>>? PickSavePath { get; set; }
+
+    /// <summary>The save dialog is up.</summary>
+    public bool IsSaveDialogOpen => _saveDialogOpen;
 
     /// <summary>The Settings tab is active: the editor stays in place, hidden, and Settings shows over it.</summary>
     public bool IsSettingsActive => Store.ActiveDocument?.Kind == DocumentKind.Settings;
@@ -468,8 +473,22 @@ internal sealed class PanelEditorModel : IDisposable
     {
         CancelRename();
         if (PickSavePath is null || Store.Find(id) is not { } document || TabStore.EditorKind(document) is not { } kind) return;
+        if (_saveDialogOpen)
+        {
+            AppLog.Info($"save dialog already open tabId={id}");
+            return;
+        }
+        _saveDialogOpen = true;
         AppLog.Info($"save dialog shown tabId={id}");
-        string? path = await PickSavePath(document, kind);
+        string? path;
+        try
+        {
+            path = await PickSavePath(document, kind);
+        }
+        finally
+        {
+            _saveDialogOpen = false;
+        }
         if (path is null)
         {
             AppLog.Info($"save cancelled tabId={id}");
@@ -678,11 +697,11 @@ internal sealed class PanelEditorModel : IDisposable
     };
 
     /// <summary>A shortcut the page took before the editor. While renaming, the window has the keyboard, not the page.
-    /// The page is untrusted: close and new-tab keys faster than a person types are ignored.</summary>
+    /// The page is untrusted: close, new-tab and save keys faster than a person types are ignored.</summary>
     private void PageKey(EditorKey key)
     {
         if (RenamingId is not null) return;
-        if (key.Key is "t" or "w")
+        if (key.Key is "t" or "w" or "s")
         {
             long now = Stopwatch.GetTimestamp();
             if (_lastPageKey.TryGetValue(key.Key, out long last) && Stopwatch.GetElapsedTime(last, now) < PageKeyInterval)

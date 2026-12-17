@@ -11,12 +11,16 @@ The Windows port of FlyPad: C# on .NET 10 with WinUI 3 (Windows App SDK) and Web
 | `Directory.Build.props` | Shared settings: nullable on, warnings are errors, the shared app `<Version>`. |
 | `Directory.Packages.props` | Central package versions. |
 | `src/FlyPad.Core` | `net10.0`, no Windows APIs: the editor bridge (`Bridge/EditorBridge.cs`, and `Bridge/bridge-shim.js` embedded as a resource). Builds and tests on macOS. |
-| `src/FlyPad.App` | The WinUI 3 app (assembly `FlyPad`), unpackaged and self-contained. `Program.cs` is the entry point (Velopack, single instance, `FlyPad.exe <path>…` opens files). `Panel/` holds the panel window (tabs, toolbar, editor area) and its model, `Editor/EditorHost.cs` hosts the editor in WebView2, `Services/` the shell actions, log, settings and the WebView2 Runtime check. `Debug/Spike.cs` is the Debug-only spike harness (`FlyPad.exe --spike <seconds>`). |
+| `src/FlyPad.App` | The WinUI 3 app (assembly `FlyPad`), unpackaged and self-contained. `Program.cs` is the entry point (Velopack, single instance, `FlyPad.exe <path>…` opens files). `Panel/` holds the panel window (tabs, toolbar, editor area) and its model, `Float/` the floating button, the panel's placement and the displays, `Editor/EditorHost.cs` hosts the editor in WebView2, `Services/` the tray icon, the global hotkey, the shell actions, log, settings and the WebView2 Runtime check. `AboutWindow` is About FlyPad. `Debug/Spike.cs` is the Debug-only spike harness (`FlyPad.exe --spike <seconds>`). |
 | `tests/FlyPad.Core.Tests` | xUnit v3 tests for Core. |
 | `scripts/vm-build.sh` | Builds (and with `-Test`, tests) the app in the Windows VM from this checkout. See "Local build in the Windows VM". |
 | `scripts/vm-build.ps1` | The in-VM half of `vm-build.sh`. It mirrors the sources onto `C:\Build\FlyPad\src`, publishes, checks the app folder and runs the tests. |
 
 Project graph: `App → Core`, `Tests → Core`. In Debug builds, the namespace `FlyPad.Debug` shadows `System.Diagnostics.Debug` inside `namespace FlyPad`, so App code writes `System.Diagnostics.Debug` out in full.
+
+## Floating button, panel and virtual desktops
+
+The floating button is a tool window (`WS_EX_TOOLWINDOW`), and Windows shows tool windows on every virtual desktop, so the button is there after a switch with no extra code (spike item 13). The panel is a normal window that belongs to one desktop. Windows has no public API to pin a window to every desktop.
 
 ## Local checks (macOS)
 

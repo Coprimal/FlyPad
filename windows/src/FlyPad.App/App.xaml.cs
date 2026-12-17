@@ -1,3 +1,5 @@
+using FlyPad.Core.Settings;
+using FlyPad.Float;
 using FlyPad.Panel;
 using FlyPad.Services;
 using Microsoft.UI.Dispatching;
@@ -6,15 +8,20 @@ using Microsoft.UI.Xaml;
 namespace FlyPad;
 
 /// <summary>
-/// Starts FlyPad: the WebView2 Runtime check, the settings and the panel window, shown at launch until Phase 6 adds the
-/// floating button, the hotkey and the tray. A later launch (Program's single instance) shows the panel and opens the
-/// files it names.
+/// Starts FlyPad: the WebView2 Runtime check, the settings, the panel (hidden until asked for), the floating button, the
+/// global hotkey and the tray icon. The panel shows at launch only when the command line names files. A later launch
+/// (Program's single instance) shows the panel and opens the files it names.
 /// </summary>
 public partial class App : Application
 {
     private DispatcherQueue? _dispatcher;
     private SettingsService? _settings;
     private PanelWindow? _panel;
+    private FloatingButtonWindow? _button;
+    private PanelController? _controller;
+    private HotkeyService? _hotkeys;
+    private TrayIcon? _tray;
+    private Hotkey? _hotkey;
     private bool _quitting;
 
     public App()
@@ -38,21 +45,88 @@ public partial class App : Application
             return;
         }
         _settings = new SettingsService(AppPaths.SettingsFile);
-        _panel = new PanelWindow(_settings, QuitAsync);
-        _panel.Show();
-        _panel.OpenFiles(Program.FileArguments(Environment.GetCommandLineArgs().Skip(1)));
+        _panel = new PanelWindow(_settings);
+        _button = new FloatingButtonWindow(_settings, _dispatcher);
+        _controller = new PanelController(_panel, _button, _settings, _dispatcher);
+        _button.AboutRequested += ShowAbout;
+        _button.QuitRequested += Quit;
+        _button.IsHidden = !_settings.Current.ShowFloatingButton;
+        _button.Show();
+        StartHotkey();
+        StartTray();
+        _settings.Changed += SettingsChanged;
+
+        IReadOnlyList<string> files = Program.FileArguments(Environment.GetCommandLineArgs().Skip(1));
+        if (files.Count == 0) return;
+        _controller.Show();
+        _panel.OpenFiles(files);
     }
 
     /// <summary>A later launch was redirected here (any thread): show the panel and open its files.</summary>
     internal void OnRelaunched(IReadOnlyList<string> paths) =>
         _dispatcher?.TryEnqueue(() =>
         {
-            if (_panel is null || _quitting) return;
-            _panel.Show();
+            if (_panel is null || _controller is null || _quitting) return;
+            _controller.Show();
             _panel.OpenFiles(paths);
         });
 
-    /// <summary>Quit: the editors' last edits, every pending write and the session, then the settings; never asks.</summary>
+    private void StartHotkey()
+    {
+        try
+        {
+            _hotkeys = new HotkeyService();
+        }
+        catch (System.ComponentModel.Win32Exception error)
+        {
+            AppLog.Info($"hotkey window failed: {error.NativeErrorCode}");
+            return;
+        }
+        _hotkeys.Pressed += () => _dispatcher?.TryEnqueue(() => _controller?.Toggle());
+        _hotkey = _settings!.Current.Hotkey;
+        _hotkeys.Register(_hotkey);
+    }
+
+    private void StartTray()
+    {
+        try
+        {
+            _tray = new TrayIcon(_dispatcher!);
+        }
+        catch (System.ComponentModel.Win32Exception error)
+        {
+            AppLog.Info($"tray window failed: {error.NativeErrorCode}");
+            return;
+        }
+        if (_controller is not null) _controller.IsOnTrayIcon = _tray.Contains;
+        _tray.Clicked += () => _controller?.ToggleFromTray();
+        _tray.ToggleRequested += () => _controller?.Toggle();
+        _tray.NewTabRequested += () => _controller?.NewTab();
+        _tray.SettingsRequested += () => _controller?.ShowSettings();
+        _tray.AboutRequested += ShowAbout;
+        _tray.QuitRequested += Quit;
+    }
+
+    /// <summary>The button follows "Show floating button"; the hotkey is registered again when it changed.</summary>
+    private void SettingsChanged()
+    {
+        if (_settings is null) return;
+        if (_button is not null) _button.IsHidden = !_settings.Current.ShowFloatingButton;
+        if (_hotkeys is not null && _settings.Current.Hotkey != _hotkey)
+        {
+            _hotkey = _settings.Current.Hotkey;
+            _hotkeys.Register(_hotkey);
+        }
+    }
+
+    private void ShowAbout() => AboutWindow.ShowOrActivate(_settings?.Current.Appearance ?? AppearanceMode.Dark);
+
+    private void Quit() => _ = QuitAsync();
+
+    /// <summary>
+    /// Quit: the editors' last edits, every pending write and the session, then the settings; never asks. The tray icon,
+    /// the hotkey, the hook and the button go before the exit.
+    /// </summary>
     private async Task QuitAsync()
     {
         if (_quitting || _panel is null) return;
@@ -67,6 +141,10 @@ public partial class App : Application
         {
             AppLog.Info($"quit flush failed: {error.GetType().Name}");
         }
+        _tray?.Dispose();
+        _hotkeys?.Dispose();
+        _controller?.Dispose();
+        _button?.Dispose();
         _panel.DisposeModel();
         Exit();
     }

@@ -73,11 +73,13 @@ public static partial class LinkPolicy
     /// <summary>
     /// A mailto query (RFC 6068 fields) keeps only subject, body, cc, bcc and to, each key matched once percent-decoded and
     /// in any case, so an encoded <c>%61ttach</c> is attach. Every cc, bcc and to value is a list of addresses. Empty fields
-    /// (<c>?</c>, <c>&amp;&amp;</c>) carry nothing and are skipped.
+    /// (<c>?</c>, <c>&amp;&amp;</c>) carry nothing and are skipped. A raw <c>;</c> or a second <c>?</c> is refused (they must be
+    /// percent-encoded): a client that splits fields on them would see a smuggled field.
     /// </summary>
     private static bool IsMailQuery(string query, out bool hasTo)
     {
         hasTo = false;
+        if (query.AsSpan().IndexOfAny(';', '?') >= 0) return false;
         foreach (var field in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
             var equals = field.IndexOf('=', StringComparison.Ordinal);

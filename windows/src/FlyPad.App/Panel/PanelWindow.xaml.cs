@@ -1,6 +1,6 @@
 // The panel window: the tab row (WinUI TabView), the toolbar and the editor area over the window's backdrop. Mac:
-// PanelRootView and TabBarView (App/Panel) and EditorPanel (App/Float). Phase 6 places, shows and hides it (Show, Hide
-// and Toggle are its hooks) and Phase 7 fills the Settings tab and the Update button.
+// PanelRootView and TabBarView (App/Panel) and EditorPanel (App/Float). Float/PanelController places, shows and hides it
+// and Phase 7 fills the Settings tab and the Update button.
 using FlyPad.Core;
 using FlyPad.Core.Bridge;
 using FlyPad.Core.Documents;
@@ -42,7 +42,6 @@ public sealed partial class PanelWindow : Window
 
     private readonly PanelEditorModel _model;
     private readonly SettingsService _settings;
-    private readonly Func<Task> _quit;
     private readonly Dictionary<Guid, TabEntry> _tabEntries = [];
     /// <summary>Each file's path as the toolbar shows it, once its <c>.git</c> lookup finished.</summary>
     private readonly Dictionary<string, string> _displayPaths = new(StringComparer.OrdinalIgnoreCase);
@@ -65,16 +64,17 @@ public sealed partial class PanelWindow : Window
     private int? _dropIndex;
     /// <summary>The "Save changes?" dialogs, one after another (a window shows one ContentDialog at a time).</summary>
     private Task _dialogs = Task.CompletedTask;
+    /// <summary>A "Save changes?" dialog is up.</summary>
+    private bool _closeDialogOpen;
 
-    internal PanelWindow(SettingsService settings, Func<Task> quit)
+    internal PanelWindow(SettingsService settings)
     {
         InitializeComponent();
         _settings = settings;
-        _quit = quit;
         DispatcherQueue dispatcher = DispatcherQueue.GetForCurrentThread();
         _model = new PanelEditorModel(settings, dispatcher)
         {
-            HidePanel = Hide,
+            HidePanel = RequestHide,
             IsWindowActive = () => _isActive,
             PageTheme = () => Root.ActualTheme == ElementTheme.Light ? EditorTheme.Light : EditorTheme.Dark,
             AskSaveChanges = AskSaveChangesAsync,
@@ -124,7 +124,16 @@ public sealed partial class PanelWindow : Window
         AppLog.Info($"panel created backdrop={backdrop}");
     }
 
-    // ---- Hooks (Phase 6: the floating button, the hotkey and the tray call these) --------------------------------
+    // ---- Hooks (PanelController calls these) --------------------------------------------------------------------
+
+    /// <summary>Esc, the page's Esc, or the window's close: PanelController hides the panel (and gives the keyboard back).</summary>
+    internal event Action? HideRequested;
+
+    /// <summary>Between <see cref="Show"/> and <see cref="Hide"/>.</summary>
+    internal bool IsShown => _model.IsPanelShown;
+
+    /// <summary>The save dialog or a "Save changes?" dialog is up: a click outside the panel does not close it.</summary>
+    internal bool IsDialogOpen => _model.IsSaveDialogOpen || _closeDialogOpen;
 
     /// <summary>Shows the panel and gives the editor the keyboard once it is ready. Starts the editor at the first show.</summary>
     internal void Show()
@@ -149,6 +158,9 @@ public sealed partial class PanelWindow : Window
         else Show();
     }
 
+    /// <summary>A new untitled tab (the tray's New Tab).</summary>
+    internal void NewTab() => _model.NewTab();
+
     /// <summary>Opens files (the command line, a second launch) as tabs; the last one is shown.</summary>
     internal void OpenFiles(IReadOnlyList<string> paths)
     {
@@ -168,8 +180,12 @@ public sealed partial class PanelWindow : Window
     /// <summary>The Update button was clicked (Phase 7.3 installs).</summary>
     internal event Action? UpdateRequested;
 
-    /// <summary>Quit: the editors' last edits and every write, then the session (never asks).</summary>
-    internal Task FlushForQuitAsync() => _model.FlushForQuitAsync();
+    /// <summary>Quit: the editors' last edits and every write, then the session (never asks). No dialog opens after it.</summary>
+    internal Task FlushForQuitAsync()
+    {
+        _closing = true;
+        return _model.FlushForQuitAsync();
+    }
 
     internal void DisposeModel() => _model.Dispose();
 
@@ -187,14 +203,24 @@ public sealed partial class PanelWindow : Window
         }
     }
 
-    private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    /// <summary>Alt+F4 hides the panel; FlyPad quits from the tray or the button's menu.</summary>
+    private void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        // Phase 6 hides the panel instead; until then closing it quits, after the last writes.
         args.Cancel = true;
-        if (_closing) return;
-        _closing = true;
-        await _quit();
+        RequestHide();
     }
+
+    private void RequestHide()
+    {
+        if (HideRequested is { } hide) hide();
+        else Hide();
+    }
+
+    /// <summary>Back on top after a dialog (an owned picker or a ContentDialog), so it is never left under other windows.</summary>
+    private void KeepOnTop() =>
+        PInvoke.SetWindowPos((HWND)WindowNative.GetWindowHandle(this), HWND.HWND_TOPMOST, 0, 0, 0, 0,
+            Windows.Win32.UI.WindowsAndMessaging.SET_WINDOW_POS_FLAGS.SWP_NOMOVE | Windows.Win32.UI.WindowsAndMessaging.SET_WINDOW_POS_FLAGS.SWP_NOSIZE
+            | Windows.Win32.UI.WindowsAndMessaging.SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
 
     // ---- Window -------------------------------------------------------------------------------------------------
 
@@ -739,6 +765,7 @@ public sealed partial class PanelWindow : Window
         };
         if (Application.Current.Resources.TryGetValue("DefaultContentDialogStyle", out object? style) && style is Style dialogStyle)
             dialog.Style = dialogStyle;
+        _closeDialogOpen = true;
         try
         {
             return await dialog.ShowAsync() switch
@@ -753,6 +780,11 @@ public sealed partial class PanelWindow : Window
             // The window closed under it: the tab stays.
             AppLog.Info($"close dialog failed: {error.GetType().Name}");
             return CloseAnswer.Cancel;
+        }
+        finally
+        {
+            _closeDialogOpen = false;
+            KeepOnTop();
         }
     }
 
@@ -794,6 +826,10 @@ public sealed partial class PanelWindow : Window
             AppLog.Info($"save dialog failed: {error.GetType().Name}");
             return null;
         }
+        finally
+        {
+            KeepOnTop();
+        }
     }
 
     /// <summary>A real file's name, else the tab's title without characters a file name cannot hold, plus ".md".</summary>
@@ -810,7 +846,8 @@ public sealed partial class PanelWindow : Window
     /// <summary>
     /// The tab shortcuts while the window (not the editor) has the keyboard; the page forwards them while it has it
     /// (bridge-shim.js). Esc hides the panel. While a tab is renamed, Esc ends the rename and the tab shortcuts are
-    /// swallowed; every other key goes to the field.
+    /// swallowed; every other key goes to the field. Auto-repeats of Ctrl+T, Ctrl+W and Ctrl+S are swallowed, as the shim
+    /// drops them.
     /// </summary>
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -833,7 +870,12 @@ public sealed partial class PanelWindow : Window
         }
         if (e.Key == VirtualKey.Escape && !ctrl && !shift && !alt)
         {
-            Hide();
+            RequestHide();
+            e.Handled = true;
+            return;
+        }
+        if (e.KeyStatus.WasKeyDown && ctrl && key is "t" or "w" or "s")
+        {
             e.Handled = true;
             return;
         }
