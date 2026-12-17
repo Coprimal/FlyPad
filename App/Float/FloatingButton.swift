@@ -7,7 +7,8 @@ import os
 /// full-screen apps. A press that moves less than `clickSlop` is a click (`onClick`); a longer one drags the button
 /// freely (`onDragStart` fires once), and on mouse-up it stays where it was dropped, kept inside the screen under the
 /// cursor (`EdgeSnap`), and saves the placement for that display (`Preferences`). It sits on the display it was last dropped
-/// on, or on the main display (bottom-right by default), and is re-placed when the screens change.
+/// on, or on the main display (bottom-right by default), and is re-placed when the screens change. A right click opens
+/// a menu with Quit FlyPad.
 ///
 /// Static: the picture is rendered once into a bitmap held by one layer; no timer, no animation.
 @MainActor
@@ -215,6 +216,11 @@ private final class ButtonView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel("FlyPad")
+        // AppKit opens it on a right click or a Control-click.
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Quit FlyPad", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+            .target = NSApp
+        self.menu = menu
     }
 
     @available(*, unavailable)
