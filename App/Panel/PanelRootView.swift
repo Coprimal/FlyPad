@@ -288,12 +288,13 @@ final class PanelEditorModel {
         if let id = store.activeId { close(id) }
     }
 
-    /// ⌘S: the save sheet for an untitled tab; a real file's tab writes its file.
+    /// ⌘S: the save sheet for an untitled tab or a missing file's tab (saved as a new file); a real file's tab writes
+    /// its file.
     func saveActive() {
         guard let id = store.activeId, let document = store.document(id) else { return }
         switch document.kind {
         case .scratch: saveAs(id)
-        case .file: saveFile(id)
+        case .file: document.state == .missing ? saveAs(id) : saveFile(id)
         case .settings: break
         }
     }

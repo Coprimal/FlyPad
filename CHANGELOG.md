@@ -16,6 +16,7 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 - Quotes are indented less.
 - While an update waits, a green Update button shows next to New Tab, instead of in the toolbar.
 - A real file is no longer saved as you type: ⌘S writes it. A tab with unsaved changes shows an orange dot in place of its close button; its changes are kept and come back after a relaunch.
+- ⌘S on the tab of a missing file opens the save sheet, to save its text as a new file.
 - Closing a file tab with unsaved changes asks to Save, Don't Save or Cancel.
 - The tab of a missing file has its name struck through, instead of "Missing".
 - Untitled tabs are named "Untitled 1", "Untitled 2", … instead of taking their first line as title. Rename still names them.
