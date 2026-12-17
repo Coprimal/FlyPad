@@ -70,4 +70,18 @@ import Testing
         #expect(text.components(separatedBy: "pinned").count == 2)
         #expect(text.components(separatedBy: "customTitle").count == 2)
     }
+
+    @Test func draftRoundTripAndDelete() throws {
+        let base = makeBase()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = SessionStore(base: base)
+        let id = UUID()
+        #expect(store.readDraft(id) == nil)
+
+        try store.writeDraft("chưa lưu ✓\n", for: id)
+        #expect(SessionStore(base: base).readDraft(id) == "chưa lưu ✓\n")
+
+        store.deleteDraft(id)
+        #expect(store.readDraft(id) == nil)
+    }
 }

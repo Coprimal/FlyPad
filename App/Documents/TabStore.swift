@@ -5,7 +5,8 @@ import os
 
 /// Owns the documents and their text. The tab list comes from `session.json` at once (a tiny file); the texts (scratch
 /// files and real files) are read on `DocumentIO`'s queue, and `text(_:)` waits for them. Every accepted edit is
-/// written there too (`DocumentIO` decides how). The session is saved 0.3 s after a change (one one-shot work item)
+/// written there too: an untitled tab's to its scratch file, a real file's to a draft (the file itself only by
+/// `saveFile`). The session is saved 0.3 s after a change (one one-shot work item)
 /// on its own serial queue, and synchronously by `saveNow()` at quit: kept apart from the text queue, so the
 /// synchronous save at quit never waits behind a slow file write. There is always at least one tab.
 @MainActor
@@ -24,7 +25,8 @@ final class TabStore {
 
     private(set) var tabs: [Document] = []
     private(set) var activeId: UUID?
-    /// Tabs whose last write failed ("Not saved"): their text is only in memory.
+    /// Tabs with changes not saved yet: a real file's text differs from the disk (kept as a draft), or an untitled
+    /// tab's last write failed.
     private(set) var unsaved: Set<UUID> = []
 
     var activeDocument: Document? { activeId.flatMap(document) }
@@ -439,12 +441,42 @@ final class TabStore {
                 Log.io.notice("write skipped state=\(Self.stateName(document.state), privacy: .public) path=\(path, privacy: .public) rev=\(rev, privacy: .public)")
                 return
             }
-            io.writeFile(id, path: path, text: text, rev: rev, done: done) { [weak self] decision in
-                self?.externalChange(id, path: path, decision)
-            }
+            // The file itself is written only by `saveFile`: an edit is kept as a draft.
+            io.writeDraft(id, text: text, rev: rev) { [weak self] dirty in self?.draftWritten(id, dirty: dirty) }
         case .settings:
             break
         }
+    }
+
+    /// Results arrive in write order, so the last one decides the mark.
+    private func draftWritten(_ id: UUID, dirty: Bool) {
+        guard document(id) != nil else { return }
+        if dirty {
+            unsaved.insert(id)
+        } else {
+            unsaved.remove(id)
+        }
+    }
+
+    /// Save: writes a file tab's text to its file in place, after every write already queued. `done(true)` once the
+    /// disk holds the text, which clears the mark and the draft; `done(false)` when the file cannot be written, or
+    /// another app changed it first (its change is then kept as the new baseline, so a second Save overwrites it).
+    func saveFile(_ id: UUID, done: @escaping @MainActor @Sendable (Bool) -> Void) {
+        guard let tab = document(id), tab.kind == .file, tab.state == .ok, let path = tab.path,
+              let text = texts[id], !relocating.contains(id) else { return done(false) }
+        io.writeFile(id, path: path, text: text, rev: rev(id), done: { [weak self] ok in
+            guard let self else { return }
+            if ok, document(id) != nil, texts[id] == text { unsaved.remove(id) }
+            done(ok)
+        }, external: { [weak self] decision in
+            self?.externalChange(id, path: path, decision)
+            done(false)
+        })
+    }
+
+    /// Calls `done` once every queued write ran and its result was applied.
+    func settled() async {
+        await withCheckedContinuation { continuation in whenWritten { continuation.resume() } }
     }
 
     /// Results arrive in write order, so the last one decides the mark.
@@ -542,6 +574,9 @@ final class TabStore {
             // A tab edited before its read finished keeps the edit.
             if texts[id] == nil { texts[id] = text }
             if tabs[index].kind == .scratch { updateTitle(at: index) }
+        case .draft(let text):
+            if texts[id] == nil { texts[id] = text }
+            unsaved.insert(id)
         case .unavailable(let reason):
             tabs[index].state = .unavailable(reason)
             Log.tabs.notice(
@@ -591,8 +626,11 @@ final class TabStore {
             Log.watch.notice("ignore path=\(path, privacy: .public)")
         case .reload(let text):
             tabs[index].state = .ok
-            // The text now matches the disk.
-            unsaved.remove(id)
+            if tabs[index].kind == .file, unsaved.contains(id) {
+                // Unsaved edits are never replaced: the next Save overwrites the other app's change.
+                Log.watch.notice("reload skipped unsaved path=\(path, privacy: .public)")
+                break
+            }
             Log.watch.notice("reload path=\(path, privacy: .public) bytes=\(text.utf8.count, privacy: .public)")
             onReload?(id, text)
         case .missing:

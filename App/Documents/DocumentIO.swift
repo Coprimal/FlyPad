@@ -23,6 +23,8 @@ final class DocumentIO: @unchecked Sendable {
 
     enum ReadResult: Sendable {
         case text(String)
+        /// A real file whose unsaved text from an earlier launch differs from the disk: the draft, not the file.
+        case draft(String)
         case unavailable(Document.UnavailableReason)
     }
 
@@ -77,8 +79,13 @@ final class DocumentIO: @unchecked Sendable {
             case .unreadable: return .unavailable(.unreadable)
             }
             guard let text = String(data: data, encoding: .utf8) else { return .unavailable(.notUTF8) }
-            baselines[id] = Baseline(data: data, crlf: Self.hasCRLF(data))
+            let baseline = Baseline(data: data, crlf: Self.hasCRLF(data))
+            baselines[id] = baseline
             damaged.remove(id)
+            if let draft = store.readDraft(id) {
+                if Self.encode(draft, crlf: baseline.crlf) != data { return .draft(draft) }
+                store.deleteDraft(id)
+            }
             return .text(text)
         }
     }
@@ -201,13 +208,14 @@ final class DocumentIO: @unchecked Sendable {
         queue.async {
             if self.held[id] != nil {
                 Log.io.notice("write skipped pending reload path=\(path, privacy: .public) rev=\(rev, privacy: .public)")
-                return
+                return Self.report(false, done)
             }
-            guard let baseline = self.baselines[id] else { return }
+            guard let baseline = self.baselines[id] else { return Self.report(false, done) }
             let data = Self.encode(text, crlf: baseline.crlf)
             let isDamaged = self.damaged.contains(id)
             if data == baseline.data, !isDamaged {
                 Log.io.notice("write skipped unchanged path=\(path, privacy: .public) rev=\(rev, privacy: .public)")
+                self.store.deleteDraft(id)
                 return Self.report(true, done)
             }
             var truncated = false
@@ -222,6 +230,7 @@ final class DocumentIO: @unchecked Sendable {
                 }
                 self.baselines[id] = Baseline(data: data, crlf: baseline.crlf)
                 self.damaged.remove(id)
+                self.store.deleteDraft(id)
                 Log.io.notice(
                     "wrote path=\(path, privacy: .public) rev=\(rev, privacy: .public) bytes=\(data.count, privacy: .public)")
                 Self.report(true, done)
@@ -279,6 +288,27 @@ final class DocumentIO: @unchecked Sendable {
         return nil
     }
 
+    /// Keeps a real file's edited text as a draft (not the file itself): written when it differs from the baseline
+    /// (with its line endings), deleted when it matches again. `done(dirty)` on the main queue. Without a baseline
+    /// (the file was never read) nothing happens and `done` is not called.
+    func writeDraft(_ id: UUID, text: String, rev: Int, done: @escaping @MainActor @Sendable (Bool) -> Void) {
+        queue.async {
+            guard let baseline = self.baselines[id] else { return }
+            let dirty = Self.encode(text, crlf: baseline.crlf) != baseline.data
+            if dirty {
+                do {
+                    try self.store.writeDraft(text, for: id)
+                    Log.io.notice("draft written tabId=\(id.uuidString, privacy: .public) rev=\(rev, privacy: .public)")
+                } catch {
+                    Log.io.error("draft failed reason=\(Self.describe(error), privacy: .public)")
+                }
+            } else {
+                self.store.deleteDraft(id)
+            }
+            Self.report(dirty, done)
+        }
+    }
+
     // MARK: Rename and Save As
 
     /// Renames a real file's tab on disk (Rename), after every write already queued. Never replaces a file: a target
@@ -319,6 +349,7 @@ final class DocumentIO: @unchecked Sendable {
                 self.baselines[id] = Baseline(data: data, crlf: false)
                 self.damaged.remove(id)
                 self.held[id] = nil
+                self.store.deleteDraft(id)
                 Log.io.notice("saved path=\(path, privacy: .public) bytes=\(data.count, privacy: .public)")
                 ok = true
             } catch {
@@ -389,6 +420,7 @@ final class DocumentIO: @unchecked Sendable {
             self.baselines[id] = nil
             self.damaged.remove(id)
             self.held[id] = nil
+            self.store.deleteDraft(id)
         }
     }
 

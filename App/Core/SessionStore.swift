@@ -22,6 +22,12 @@ struct SessionStore: Sendable {
     var sessionURL: URL { base.appending(path: "session.json", directoryHint: .notDirectory) }
     var scratchDirectory: URL { base.appending(path: "Scratch", directoryHint: .isDirectory) }
 
+    var draftsDirectory: URL { base.appending(path: "Drafts", directoryHint: .isDirectory) }
+
+    func draftURL(for id: UUID) -> URL {
+        draftsDirectory.appending(path: "\(id.uuidString).txt", directoryHint: .notDirectory)
+    }
+
     func scratchURL(for id: UUID) -> URL {
         scratchDirectory.appending(path: "\(id.uuidString).md", directoryHint: .notDirectory)
     }
@@ -53,5 +59,19 @@ struct SessionStore: Sendable {
     func writeScratch(_ text: String, for id: UUID) throws {
         try FileManager.default.createDirectory(at: scratchDirectory, withIntermediateDirectories: true)
         try Data(text.utf8).write(to: scratchURL(for: id), options: .atomic)
+    }
+
+    /// A real file's unsaved text, kept beside the session so a relaunch brings it back. Nil when there is none.
+    func readDraft(_ id: UUID) -> String? {
+        try? String(contentsOf: draftURL(for: id), encoding: .utf8)
+    }
+
+    func writeDraft(_ text: String, for id: UUID) throws {
+        try FileManager.default.createDirectory(at: draftsDirectory, withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: draftURL(for: id), options: .atomic)
+    }
+
+    func deleteDraft(_ id: UUID) {
+        try? FileManager.default.removeItem(at: draftURL(for: id))
     }
 }

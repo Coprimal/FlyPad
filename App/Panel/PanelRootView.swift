@@ -31,6 +31,8 @@ final class PanelEditorModel {
     private(set) var isPanelShown = false
     /// The tab whose title is being edited in the tab bar (Rename…).
     private(set) var renamingId: UUID?
+    /// Tabs whose "Save changes?" sheet is up.
+    private var confirmingClose: Set<UUID> = []
 
     /// Each tab's frame in the panel's content, y down (SwiftUI's global space), reported by the tab bar.
     @ObservationIgnored var tabFrames: [UUID: CGRect] = [:]
@@ -200,16 +202,62 @@ final class PanelEditorModel {
         select(tabs[(index + offset + tabs.count) % tabs.count].id)
     }
 
-    /// Removes the tab at once, then takes its unsent edit (`flush`), so it is written before the store trashes or
-    /// deletes an untitled tab's file, and closes its editor. The Settings tab has no editor: it is just removed. A
-    /// pinned tab is never closed (beep).
+    /// Closes the tab. A real file's tab first takes its editor's unsent edit and, when it has unsaved changes, asks
+    /// Save / Don't Save / Cancel; the others close at once. A pinned tab is never closed (beep).
     func close(_ id: UUID) {
         cancelRename()
-        if store.document(id)?.pinned == true {
+        guard let document = store.document(id) else { return }
+        if document.pinned {
             Log.tabs.notice("close refused pinned tabId=\(id.uuidString, privacy: .public)")
             NSSound.beep()
             return
         }
+        guard document.kind == .file, document.state == .ok else { return performClose(id) }
+        let tabId = id.uuidString
+        Task { [self] in
+            for edit in await host.flush(tabId) { store.apply(edit) }
+            await store.settled()
+            guard store.document(id) != nil else { return }
+            if store.unsaved.contains(id) { confirmClose(id) } else { performClose(id) }
+        }
+    }
+
+    /// "Save changes?" sheet for a real file's tab with unsaved changes. Save writes the file, then closes; Don't Save
+    /// closes and drops the changes; Cancel keeps the tab.
+    private func confirmClose(_ id: UUID) {
+        guard !confirmingClose.contains(id), let document = store.document(id),
+              let window = host.container.window else { return }
+        confirmingClose.insert(id)
+        let alert = NSAlert()
+        alert.messageText = "Do you want to save the changes you made to \"\(document.title)\"?"
+        alert.informativeText = "Your changes will be lost if you don't save them."
+        alert.addButton(withTitle: "Save")
+        let discard = alert.addButton(withTitle: "Don't Save")
+        discard.keyEquivalent = "d"
+        discard.keyEquivalentModifierMask = .command
+        alert.addButton(withTitle: "Cancel")
+        // An LSUIElement app with a non-activating panel: the sheet takes typing only once FlyPad is active.
+        NSApp.activate(ignoringOtherApps: true)
+        Log.tabs.notice("close confirm shown tabId=\(id.uuidString, privacy: .public)")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.confirmingClose.remove(id)
+                switch response {
+                case .alertFirstButtonReturn:
+                    self.saveFile(id) { [weak self] ok in if ok { self?.performClose(id) } }
+                case .alertSecondButtonReturn:
+                    self.performClose(id)
+                default:
+                    Log.tabs.notice("close cancelled tabId=\(id.uuidString, privacy: .public)")
+                }
+            }
+        }
+    }
+
+    /// Removes the tab at once, then takes its unsent edit (`flush`), so it is written before the store trashes or
+    /// deletes an untitled tab's file, and closes its editor. The Settings tab has no editor: it is just removed.
+    private func performClose(_ id: UUID) {
         let previous = store.activeId
         let isSettings = store.document(id)?.kind == .settings
         store.close(id)
@@ -240,10 +288,41 @@ final class PanelEditorModel {
         if let id = store.activeId { close(id) }
     }
 
-    /// ⌘S: the save sheet for an untitled tab. A file tab is saved as you type, so there is nothing to do.
+    /// ⌘S: the save sheet for an untitled tab; a real file's tab writes its file.
     func saveActive() {
-        guard let id = store.activeId, store.document(id)?.kind == .scratch else { return }
-        saveAs(id)
+        guard let id = store.activeId, let document = store.document(id) else { return }
+        switch document.kind {
+        case .scratch: saveAs(id)
+        case .file: saveFile(id)
+        case .settings: break
+        }
+    }
+
+    /// Writes a real file's tab to its file (⌘S, Save in the close sheet), after taking its editor's last edit; a beep
+    /// when it cannot be written. `done(true)` when the disk holds the text (also when nothing was unsaved).
+    func saveFile(_ id: UUID, done: (@MainActor (Bool) -> Void)? = nil) {
+        cancelRename()
+        let tabId = id.uuidString
+        enqueue { [self] in
+            for edit in await host.flush(tabId) { store.apply(edit) }
+            var ok = false
+            if let document = store.document(id), document.kind == .file, document.state == .ok {
+                _ = await store.text(id)
+                await store.settled()
+                if store.unsaved.contains(id) {
+                    ok = await withCheckedContinuation { continuation in
+                        store.saveFile(id) { continuation.resume(returning: $0) }
+                    }
+                } else {
+                    ok = true
+                }
+            }
+            if !ok {
+                Log.tabs.notice("save failed tabId=\(id.uuidString, privacy: .public)")
+                NSSound.beep()
+            }
+            done?(ok)
+        }
     }
 
     var canReopenClosedTab: Bool { store.canReopenClosed }

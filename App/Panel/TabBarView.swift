@@ -145,7 +145,7 @@ struct TabMenu: View {
 }
 
 /// One tab: its title (a text field while it is renamed) and, on hover or when active, a close button; a pinned tab
-/// shows a pin mark instead, and has no close button. A "Not saved" tab shows an orange dot in that place.
+/// shows a pin mark instead, and has no close button. A tab with unsaved changes shows an orange dot in that place.
 private struct TabItem: View {
     let title: String
     let isActive: Bool
@@ -175,7 +175,7 @@ private struct TabItem: View {
             if pinned && notSaved && !missing {
                 notSavedDot
                     .frame(width: 16, height: 16)
-                    .help("Not saved")
+                    .help("Unsaved changes")
                     .padding(.trailing, 4)
             } else if pinned {
                 Image(systemName: "pin.fill")
@@ -218,17 +218,17 @@ private struct TabItem: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isActive ? .isSelected : [])
-        .accessibilityValue(missing ? Text("Missing") : notSaved ? Text("Not saved") : Text(""))
+        .accessibilityValue(missing ? Text("Missing") : notSaved ? Text("Unsaved changes") : Text(""))
     }
 
-    /// A tab whose last write failed, as VS Code marks unsaved tabs: an orange dot in the close button's place.
+    /// A tab with unsaved changes, as VS Code marks them: an orange dot in the close button's place.
     private var notSavedDot: some View {
         Circle()
             .fill(.orange)
             .frame(width: 8, height: 8)
     }
 
-    /// The close button; on a "Not saved" tab it shows the dot until the pointer is over the tab.
+    /// The close button; on a tab with unsaved changes it shows the dot until the pointer is over the tab.
     private var closeButton: some View {
         let showDot = notSaved && !missing && !hovered
         return Button(action: close) {
@@ -246,7 +246,7 @@ private struct TabItem: View {
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
         .opacity(hovered || isActive || showDot ? 1 : 0)
-        .help(showDot ? "Not saved" : "Close Tab (⌘W)")
+        .help(showDot ? "Unsaved changes" : "Close Tab (⌘W)")
         .accessibilityLabel(Text("Close \(title)"))
         .padding(.trailing, 4)
     }

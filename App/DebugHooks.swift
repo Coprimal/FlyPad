@@ -29,7 +29,7 @@ enum DebugOptions {
 /// one after the other, and so do the commands of a batch; each logs `debug done <name>`. `show`, `newTab`,
 /// `selectTab <i>` and `open <path>` (the rest of the line, spaces kept; opened as a drop of that file) wait for the
 /// target tab's `ready` through `readyWait`, up to 5 s (`debug timeout <name>`); a tab with no editor is done at once.
-/// `closeTab <i>`, `insert <text>` (a real user edit in the active tab) and `mode <wysiwyg|source>` act on the tabs at
+/// `closeTab <i>`, `save` (⌘S on the active tab), `insert <text>` (a real user edit in the active tab) and `mode <wysiwyg|source>` act on the tabs at
 /// once. `settings` opens (or activates) the Settings tab and shows the panel, with no wait. `fakeUpdate <version>`
 /// and `clearUpdate` set and clear `Updater.availableUpdateVersion` (menu bar badge, panel Update button). After a batch,
 /// `com.math2it.flypad.debug.done` is posted with `batch` and `timeouts`.
@@ -126,6 +126,8 @@ final class DebugHooks: NSObject {
                     let ready = await awaitReady(name)
                     if !ready { timeouts += 1 }
                 }
+            case "save":
+                panel?.editor.saveActive()
             case "insert":
                 if await panel?.editor.debugInsert(argument) != true {
                     Log.panel.notice("debug error insert no live editor")
