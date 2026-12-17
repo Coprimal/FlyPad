@@ -2,5 +2,14 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
         <title>FlyPad</title>
+        <item>
+            <title>0.1.0</title>
+            <pubDate>Thu, 17 Dec 2026 07:18:21 -0600</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/Coprimal/FlyPad/releases</sparkle:fullReleaseNotesLink>
+            <sparkle:version>1</sparkle:version>
+            <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/Coprimal/FlyPad/releases/download/v0.1.0/FlyPad-0.1.0.zip" length="3994396" type="application/octet-stream" sparkle:edSignature="hiRK+pb5NiV14xE01fUtHsuDwgTYe035McwRG7HhESsoLNDJLLXKFrXLsod4Q6fcxXxYoeFxOT+TwyuLXOm3Cw=="/>
+        </item>
     </channel>
 </rss>
