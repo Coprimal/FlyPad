@@ -15,8 +15,6 @@ A floating scratchpad for code and Markdown, always one click away on macOS.
 
 </div>
 
-> FlyPad is in early development: there is no release yet.
-
 ## Features
 
 - A small button that floats above every window. Drag it anywhere along the bottom or top edge of the screen.
@@ -31,8 +29,8 @@ A floating scratchpad for code and Markdown, always one click away on macOS.
 
 ## Install
 
-There is no release yet. Once there is, download the `.dmg` from [Releases](https://github.com/Coprimal/FlyPad/releases/latest)
-and drag FlyPad to `/Applications`, or install it with [Homebrew](https://brew.sh):
+Download the `.dmg` from [Releases](https://github.com/Coprimal/FlyPad/releases/latest) and drag FlyPad to `/Applications`,
+or install it with [Homebrew](https://brew.sh):
 
 ```sh
 brew install --cask coprimal/tap/flypad
