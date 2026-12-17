@@ -197,12 +197,7 @@ private struct TabItem: View {
                     .truncationMode(.tail)
                     .foregroundStyle(isActive ? Color.primary : Color.secondary)
                     .frame(maxWidth: 160, alignment: .leading)
-                if missing {
-                    Text("Missing")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize()
-                } else if notSaved {
+                if notSaved && !missing {
                     Text("Not saved")
                         .font(.caption)
                         .foregroundStyle(.orange)
@@ -215,6 +210,7 @@ private struct TabItem: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityValue(missing ? Text("Missing") : Text(""))
     }
 
     private var closeButton: some View {
