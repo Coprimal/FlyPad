@@ -50,7 +50,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let button = FloatingButton()
         let panel = PanelController(button: button, updater: updater)
         button.onClick = { [weak panel] in panel?.toggle() }
-        button.onDragStart = { [weak panel] in panel?.hide() }
+        button.onDragStart = { [weak panel] in panel?.buttonDragStarted() }
+        button.onDragMove = { [weak panel] in panel?.buttonDragged() }
+        button.onDragEnd = { [weak panel] in panel?.buttonDropped() }
         button.isHidden = !Preferences.showFloatingButton
         button.show()
         floatingButton = button

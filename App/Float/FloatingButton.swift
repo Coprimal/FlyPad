@@ -18,8 +18,12 @@ final class FloatingButton: NSObject {
 
     /// A click on the button. Task 3.3 wires the panel toggle here.
     var onClick: (() -> Void)?
-    /// A drag starts (the press moved `clickSlop` or more). Task 3.3 hides the panel here.
+    /// A drag starts (the press moved `clickSlop` or more). An open panel goes along with the button.
     var onDragStart: (() -> Void)?
+    /// The dragged button followed the cursor (not called while the panel's tab row moves it).
+    var onDragMove: (() -> Void)?
+    /// The dragged button was dropped and snapped to an edge.
+    var onDragEnd: (() -> Void)?
 
     /// The button's frame in screen coordinates.
     var frame: CGRect { panel.frame }
@@ -52,8 +56,14 @@ final class FloatingButton: NSObject {
         super.init()
         view.onClick = { [weak self] in self?.click() }
         view.onDragStart = { [weak self] in self?.dragStarted() }
-        view.onDrag = { [weak self] origin in self?.drag(to: origin) }
-        view.onDrop = { [weak self] in self?.drop() }
+        view.onDrag = { [weak self] origin in
+            self?.drag(to: origin)
+            self?.onDragMove?()
+        }
+        view.onDrop = { [weak self] in
+            self?.drop()
+            self?.onDragEnd?()
+        }
     }
 
     /// Places the button on its display and starts following screen changes. It is on screen unless `isHidden`.

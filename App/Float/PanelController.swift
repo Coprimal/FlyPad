@@ -31,7 +31,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var mouseMonitor: Any?
     /// Where the current outside press started, in screen coordinates.
     private var outsidePress: CGPoint?
-    /// The panel's and the button's origins when a drag on the tab row started.
+    /// The panel's and the button's origins when a drag on the tab row, or on the button with the panel open, started.
     private var moveStart: (panel: CGPoint, button: CGPoint)?
 
     init(button: FloatingButton, updater: Updater) {
@@ -145,6 +145,38 @@ final class PanelController: NSObject, NSWindowDelegate {
         let frame = anchoredFrame()
         panel.setFrame(frame, display: true)
         Log.panel.notice("panel moved frame=\(NSStringFromRect(frame), privacy: .public)")
+    }
+
+    // MARK: Moving by the button
+
+    /// A drag on the button never opens or closes the panel: an open one goes along with the button.
+    func buttonDragStarted() {
+        moveStart = panel.isVisible ? (panel.frame.origin, button.frame.origin) : nil
+        Log.panel.notice("button drag panelVisible=\(self.panel.isVisible, privacy: .public)")
+    }
+
+    /// The panel keeps its sideways offset from the button and sits on the button's side that faces the middle of
+    /// the screen (above it in the lower half, below it in the upper half), as it will once the button snaps.
+    func buttonDragged() {
+        guard let start = moveStart, panel.isVisible else { return }
+        let buttonFrame = button.frame
+        let mouse = NSEvent.mouseLocation
+        let visible = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }?.visibleFrame
+            ?? button.visibleFrame
+        let y = buttonFrame.midY > visible.midY
+            ? buttonFrame.minY - EdgeSnap.panelGap - panel.frame.height
+            : buttonFrame.maxY + EdgeSnap.panelGap
+        panel.setFrameOrigin(CGPoint(x: start.panel.x + buttonFrame.minX - start.button.x, y: y))
+    }
+
+    /// The button snapped to an edge (`FloatingButton.drop`): an open panel opens at it again.
+    func buttonDropped() {
+        guard moveStart != nil else { return }
+        moveStart = nil
+        guard panel.isVisible else { return }
+        let frame = anchoredFrame()
+        panel.setFrame(frame, display: true)
+        Log.panel.notice("panel moved with button frame=\(NSStringFromRect(frame), privacy: .public)")
     }
 
     /// Back to the default size, anchored to the button; the saved size is dropped.
