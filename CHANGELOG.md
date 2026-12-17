@@ -4,6 +4,11 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-17
+
+### Added
+- About FlyPad: the standard macOS About window, with the version, author, GitHub repository and license. Open it from the menu bar icon or by right-clicking the floating button.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
