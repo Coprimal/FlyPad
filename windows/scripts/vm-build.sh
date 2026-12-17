@@ -22,6 +22,7 @@
 # this script reuses it and never deletes it or stops the VM (it only appends started_vm= when it starts the VM).
 # Without it, the lock must be absent: this script takes it and, on exit, stops the VM if it started it and
 # removes the lock. -Launch needs FLYPAD_LOCK_SESSION (the launched app keeps the VM in use after this script).
+# FLYPAD_WIN_LOCK=<path> names another lock file, for a second Windows VM used beside the one the OS lock covers.
 #
 # Exit status: 0 success; 75 the Windows VM is not available now (the lock is held by someone else, or the VM is
 # busy: an agent or a mask on it, another build running in it), wait and re-run; 3 lock contract misuse; 2 bad
@@ -37,7 +38,7 @@ else
   VMPAL=('/Applications/VMPal.app/Contents/Helpers/VMPalMachine.app/Contents/MacOS/VMPalMachine' --cli)
 fi
 
-lock="$HOME/.vmpal-locks/windows.lock"
+lock="${FLYPAD_WIN_LOCK:-$HOME/.vmpal-locks/windows.lock}"
 session="${FLYPAD_LOCK_SESSION:-}"
 lock_taken=0 # 1 once this process created the lock (standalone run)
 started=0    # 1 once this process asked VMPal to start the VM

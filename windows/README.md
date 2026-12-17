@@ -32,7 +32,7 @@ The editor smoke test (`cd editor && npm run smoke`) runs every case in WebKit (
 
 ## Local build in the Windows VM
 
-The maintainer builds and tests the app in the Windows VM (Windows 11, ARM64) with `scripts/vm-build.sh`, run on the Mac. This README names the VM only by its role. Its VMPal name is in the maintainer's global CLAUDE.md ("The VMs") and is the script's default; `FLYPAD_WIN_VM=<name>` overrides it. The VM needs the .NET SDK 10.0.402 installed machine-wide.
+The maintainer builds and tests the app in the Windows VM (Windows 11, ARM64) with `scripts/vm-build.sh`, run on the Mac. This README names the VM only by its role. Its VMPal name is in the maintainer's global CLAUDE.md ("The VMs") and is the script's default; `FLYPAD_WIN_VM=<name>` overrides it, and `FLYPAD_WIN_LOCK=<path>` names the lock file when a second Windows VM is used beside the one `~/.vmpal-locks/windows.lock` covers. The VM needs the .NET SDK 10.0.402 installed machine-wide.
 
 ```sh
 windows/scripts/vm-build.sh                                 # Debug app, arm64
