@@ -13,6 +13,7 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 - The floating button and the panel move anywhere on the screen, no longer only along the top or bottom edge. The panel opens next to the button, on the side with room.
 - The toolbar and the editor reach the panel's edges; the toolbar band is darker, and so is the WYSIWYG/Source switch.
 - Quotes are indented less.
+- A tab whose last save failed shows an orange dot in place of its close button, instead of "Not saved".
 - The tab of a missing file has its name struck through, instead of "Missing".
 
 ### Removed

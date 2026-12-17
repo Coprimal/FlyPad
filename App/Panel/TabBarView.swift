@@ -134,7 +134,7 @@ struct TabMenu: View {
 }
 
 /// One tab: its title (a text field while it is renamed) and, on hover or when active, a close button; a pinned tab
-/// shows a pin mark instead, and has no close button.
+/// shows a pin mark instead, and has no close button. A "Not saved" tab shows an orange dot in that place.
 private struct TabItem: View {
     let title: String
     let isActive: Bool
@@ -161,7 +161,12 @@ private struct TabItem: View {
             } else {
                 titleButton
             }
-            if pinned {
+            if pinned && notSaved && !missing {
+                notSavedDot
+                    .frame(width: 16, height: 16)
+                    .help("Not saved")
+                    .padding(.trailing, 4)
+            } else if pinned {
                 Image(systemName: "pin.fill")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.secondary)
@@ -189,41 +194,48 @@ private struct TabItem: View {
 
     private var titleButton: some View {
         Button(action: select) {
-            HStack(spacing: 4) {
-                Text(title)
-                    .font(.callout)
-                    .strikethrough(missing)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundStyle(isActive ? Color.primary : Color.secondary)
-                    .frame(maxWidth: 160, alignment: .leading)
-                if notSaved && !missing {
-                    Text("Not saved")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize()
-                }
-            }
-            .padding(.leading, 10)
-            .frame(height: 24)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isActive ? .isSelected : [])
-        .accessibilityValue(missing ? Text("Missing") : Text(""))
-    }
-
-    private var closeButton: some View {
-        Button(action: close) {
-            Image(systemName: "xmark")
-                .font(.system(size: 9, weight: .bold))
-                .frame(width: 16, height: 16)
+            Text(title)
+                .font(.callout)
+                .strikethrough(missing)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                .frame(maxWidth: 160, alignment: .leading)
+                .padding(.leading, 10)
+                .frame(height: 24)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityValue(missing ? Text("Missing") : notSaved ? Text("Not saved") : Text(""))
+    }
+
+    /// A tab whose last write failed, as VS Code marks unsaved tabs: an orange dot in the close button's place.
+    private var notSavedDot: some View {
+        Circle()
+            .fill(.orange)
+            .frame(width: 8, height: 8)
+    }
+
+    /// The close button; on a "Not saved" tab it shows the dot until the pointer is over the tab.
+    private var closeButton: some View {
+        let showDot = notSaved && !missing && !hovered
+        return Button(action: close) {
+            Group {
+                if showDot {
+                    notSavedDot
+                } else {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                }
+            }
+            .frame(width: 16, height: 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
         .foregroundStyle(.secondary)
-        .opacity(hovered || isActive ? 1 : 0)
-        .help("Close Tab (⌘W)")
+        .opacity(hovered || isActive || showDot ? 1 : 0)
+        .help(showDot ? "Not saved" : "Close Tab (⌘W)")
         .accessibilityLabel(Text("Close \(title)"))
         .padding(.trailing, 4)
     }
