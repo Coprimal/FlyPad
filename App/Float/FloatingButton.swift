@@ -269,7 +269,8 @@ private final class ButtonView: NSView {
         context.setLineWidth(0.5)
         context.strokeEllipse(in: disc.insetBy(dx: 0.25, dy: 0.25))
 
-        let logoRect = disc.insetBy(dx: 6, dy: 6)
+        // The logo file has its own transparent margin, so a small inset keeps it clear of the disc's edge.
+        let logoRect = disc.insetBy(dx: 2, dy: 2)
         if let logo = loadLogo(maxPixelSize: Int(logoRect.width * scale)) {
             context.interpolationQuality = .high
             context.draw(logo, in: logoRect)
