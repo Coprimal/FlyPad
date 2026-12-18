@@ -78,6 +78,28 @@ Folders in the VM. Everything is on `C:`, never on `Z:`:
 | `2` | Bad flags. |
 | Anything else | A build or test failure, or a hard not-ready case: the SSD is not mounted, the VM is missing, or VMPal is not running. |
 
+## Release leg (Windows VM)
+
+`scripts/ship.sh` builds Windows first through `windows/scripts/vm-release.sh`, then macOS, then publishes one shared release. Releases are unsigned; the SmartScreen note lives in `windows/scripts/install-notes.md`, never in `windows/CHANGELOG.md`.
+
+```
+windows/scripts/vm-release.sh ready
+windows/scripts/vm-release.sh build vX.Y.Z --sha <40-hex sha> [--qa] [--out DIR]
+windows/scripts/vm-release.sh check X.Y.Z --sha <40-hex sha> [--qa] [DIR]
+```
+
+- Exit codes: `0` ok, `75` VM busy (re-run later), `3` lock misuse, `64` bad usage. `ready` never starts the VM.
+- Output: `release/windows/X.Y.Z/` (8 assets plus `built-from.txt`, two lines: `sha=<40 hex>` and `qa=0|1`); `--qa` writes `release/windows/qa-X.Y.Z/` (`--out` must be named `qa-*`; a release build refuses such a name), never published. `check` requires `qa=0`, `check --qa` requires `qa=1`; `publish-release.sh --windows` runs `check` for HEAD first. A stale `release/windows/X.Y.Z` makes `build` refuse: `ship.sh` moves it to `X.Y.Z.stale-<time>` first. Only the 8 assets are uploaded.
+- `--qa` is the only way to get the `FlyPadUpdateOverride` build; a non-QA build refuses to run when that variable is set on the host or in the guest.
+- VM folders: `C:\Build\FlyPad\release\{src,publish,pack,out}` (deleted after each build) and `C:\Build\FlyPad\tools` (vpk 1.2.161, kept). Mac side: `~/Downloads/FlyPadRelease-src`, `FlyPadRelease-tools`.
+- `windows/scripts/vm-install.ps1` (`-Setup`, `-Portable`, `-Uninstall`, `-Launch`) installs a build for QA under `C:\FlyPadQA`. Setup runs with `--silent`; the uninstall path is untested until Phase 9.
+- `scripts/bump-version.sh` keeps `<Version>` in `windows/Directory.Build.props` equal to `MARKETING_VERSION`.
+- Release body = `## macOS` + `## Windows` + install notes.
+
+## Data folders
+
+Settings and logs live under `%APPDATA%\FlyPad` (`settings.json`, `Logs\`); the WebView2 profile is `%LOCALAPPDATA%\FlyPadData\WebView2`. Launch at login is the `HKCU\...\Run` value `FlyPad`.
+
 ## Spike results (2026-12-17)
 
 These are the Phase 2 hard-gate runs of `FlyPad.exe --spike <seconds>` (Debug), on the Windows VM:

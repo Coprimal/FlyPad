@@ -24,8 +24,20 @@ cd editor
 npm ci
 npm run check && npm run dedupe-check
 npm run build
-npm run smoke    # headless WebKit; set PLAYWRIGHT_BROWSERS_PATH to a folder of your own
+npm run smoke    # headless WebKit and Chromium; set PLAYWRIGHT_BROWSERS_PATH to a folder of your own
 ```
+
+Install both browsers once with `npx playwright install webkit chromium` (into `PLAYWRIGHT_BROWSERS_PATH`, on the SSD for the maintainer). Chromium runs as the full Chrome for Testing build (`channel: chromium`), which is the closest to WebView2.
+
+## Windows
+
+The Windows app lives in `windows/` (C# on .NET 10, WinUI 3 and WebView2; see [windows/README.md](windows/README.md)). It builds only on Windows, so the maintainer builds it in a Windows VM:
+
+- On a Mac, build and test the platform-free code with the .NET 10 SDK: `cd windows && dotnet test tests/FlyPad.Core.Tests/FlyPad.Core.Tests.csproj`.
+- `windows/scripts/vm-build.sh` mirrors `windows/` to the Windows VM and builds (and with `-Test`, tests) it there. It takes the VM's lock `~/.vmpal-locks/windows-<VM>.lock`; exit 75 means the VM is busy, so wait and re-run.
+- Build only in the Windows VM, and keep sources, caches and build output under `C:\Build\FlyPad\` there. Never clone or build in any other VM, and never touch a lock another session holds.
+- The Windows version is `<Version>` in `windows/Directory.Build.props`; `scripts/bump-version.sh` keeps it equal to `MARKETING_VERSION`.
+- A change to the shared editor (`editor/`, `App/EditorWeb`) must work on both platforms: run `npm run smoke`.
 
 ## Project layout
 
@@ -71,7 +83,7 @@ Installed copies read `https://flypad.coprimal.dev/appcast.xml`, served from the
 
 - Keep each change small and match the surrounding style.
 - Commit messages are one line: `<type>(<scope>): <summary>` (`feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`).
-- Add user-facing changes under `## [Unreleased]` in `CHANGELOG.md`.
+- Add user-facing changes under `## [Unreleased]` in `CHANGELOG.md` (macOS) and `windows/CHANGELOG.md` (Windows); a feature on one platform needs its counterpart on the other, unless it is OS-specific.
 - Make sure `build` and `test` pass. For panel, editor or watcher changes, include the `measure.sh` output.
 - Say which macOS version you tested on.
 

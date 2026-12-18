@@ -7,6 +7,9 @@
 #   MARKETING_VERSION       -> CFBundleShortVersionString (user-facing, the vX.Y.Z tag)
 #   CURRENT_PROJECT_VERSION -> CFBundleVersion (build number)
 #
+# With a version it also sets <Version> in windows/Directory.Build.props (the Windows apps' single
+# version source), so macOS and Windows always ship the same number.
+#
 # The build number ALWAYS increments by 1, so every release has a strictly higher build.
 #
 # Prereqs: perl (ships with macOS).
@@ -14,7 +17,7 @@
 # Usage:
 #   scripts/bump-version.sh 1.1.0     # set marketing version 1.1.0, build +1
 #   scripts/bump-version.sh           # keep marketing version, build +1 only
-#   PROJECT_YML=/tmp/p.yml scripts/bump-version.sh 1.0.1   # edit another file (tests)
+#   PROJECT_YML=/tmp/p.yml WIN_PROPS=/tmp/d.props scripts/bump-version.sh 1.0.1   # other files (tests)
 #
 # Review the diff and commit the bump yourself.
 #
@@ -22,6 +25,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_YML="${PROJECT_YML:-$REPO_ROOT/project.yml}"
+WIN_PROPS="${WIN_PROPS:-$REPO_ROOT/windows/Directory.Build.props}"
 NEW_MARKETING="${1:-}"
 
 [[ -f "$PROJECT_YML" ]] || { echo "error: $PROJECT_YML not found" >&2; exit 1; }
@@ -29,6 +33,10 @@ NEW_MARKETING="${1:-}"
 if [[ -n "$NEW_MARKETING" && ! "$NEW_MARKETING" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "error: marketing version must look like 1.2.3 (got \"$NEW_MARKETING\")" >&2
   exit 1
+fi
+if [[ -n "$NEW_MARKETING" ]]; then
+  [[ -f "$WIN_PROPS" ]] || { echo "error: $WIN_PROPS not found" >&2; exit 1; }
+  grep -q '<Version>[^<]*</Version>' "$WIN_PROPS" || { echo "error: no <Version> in $WIN_PROPS" >&2; exit 1; }
 fi
 
 CURRENT_BUILD="$(grep -Eo 'CURRENT_PROJECT_VERSION: *"?[0-9]+' "$PROJECT_YML" | grep -Eo '[0-9]+$' | head -1 || true)"
@@ -38,6 +46,7 @@ NEXT_BUILD=$((CURRENT_BUILD + 1))
 perl -i -pe "s/(CURRENT_PROJECT_VERSION: *)\"?[0-9]+\"?/\${1}${NEXT_BUILD}/" "$PROJECT_YML"
 if [[ -n "$NEW_MARKETING" ]]; then
   perl -i -pe "s/(MARKETING_VERSION: *)\"?[0-9.]+\"?/\${1}${NEW_MARKETING}/" "$PROJECT_YML"
+  perl -i -pe "s{<Version>[^<]*</Version>}{<Version>${NEW_MARKETING}</Version>}" "$WIN_PROPS"
 fi
 
 echo "==> Build number (CFBundleVersion):  ${CURRENT_BUILD} -> ${NEXT_BUILD}"
@@ -47,3 +56,6 @@ else
   echo "==> Marketing version:               unchanged"
 fi
 grep -nE 'MARKETING_VERSION|CURRENT_PROJECT_VERSION' "$PROJECT_YML"
+if [[ -n "$NEW_MARKETING" ]]; then
+  grep -n '<Version>' "$WIN_PROPS"
+fi

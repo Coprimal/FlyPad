@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to FlyPad for Windows are documented in this file. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). macOS and Windows share one version and one GitHub release:
+each version has a section here and one with the same `## [X.Y.Z] - YYYY-MM-DD` heading in `../CHANGELOG.md`, and
+`scripts/publish-release.sh` puts both in the release body (this one under `## Windows`).
+
+## [Unreleased]
+
+### Added
+- FlyPad for Windows: the floating button and panel with tabs, the WYSIWYG and Source Markdown editor, and code blocks you can copy, like on macOS, with Ctrl in place of Cmd.
+- Untitled tabs and unsaved changes survive quit and restart.
+- Installer (`Setup.exe`, per user, no administrator rights) and Portable zip, for x64 and Arm64.
+- Automatic updates from GitHub Releases.
