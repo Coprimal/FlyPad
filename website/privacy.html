@@ -4,11 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Privacy · FlyPad</title>
-    <meta name="description" content="FlyPad keeps your notes and files on your Mac. It has no account and no tracking; it only goes online to check for updates." />
+    <meta name="description" content="FlyPad keeps your notes and files on your computer. It has no account and no tracking; it only goes online to check for updates." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://flypad.coprimal.dev/privacy.html" />
     <meta property="og:title" content="Privacy · FlyPad" />
-    <meta property="og:description" content="FlyPad keeps your notes and files on your Mac. It has no account and no tracking; it only goes online to check for updates." />
+    <meta property="og:description" content="FlyPad keeps your notes and files on your computer. It has no account and no tracking; it only goes online to check for updates." />
     <meta property="og:image" content="https://flypad.coprimal.dev/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -73,25 +73,25 @@
       <main>
         <section class="hero">
           <h1>Privacy</h1>
-          <p>FlyPad keeps your notes and files on your Mac. It has no account and no tracking; it only goes online to check for updates.</p>
+          <p>FlyPad keeps your notes and files on your computer. It has no account and no tracking; it only goes online to check for updates.</p>
         </section>
 
         <section>
           <h2>What the app sends over the network</h2>
           <ul class="list">
-            <li><strong>Update checks.</strong> FlyPad fetches its update feed (<code>appcast.xml</code>) from this site, on GitHub Pages, and downloads updates from GitHub Releases. You can turn automatic checks off in Settings.</li>
+            <li><strong>Update checks.</strong> On a Mac, FlyPad fetches its update feed (<code>appcast.xml</code>) from this site, on GitHub Pages, and downloads updates from GitHub Releases. On Windows, it reads the GitHub Releases of Coprimal/FlyPad and downloads updates from there. You can turn automatic checks off in Settings.</li>
             <li><strong>Links you open.</strong> A link you click in the editor opens in your default browser.</li>
             <li><strong>Nothing else.</strong> No account, no usage, crash or install reporting. The editor loads no remote content: images from the web in a Markdown file are not fetched.</li>
           </ul>
         </section>
 
         <section>
-          <h2>What stays on your Mac</h2>
+          <h2>What stays on your computer</h2>
           <ul class="list">
-            <li>Untitled tabs and the list of open tabs are kept in <code>~/Library/Application Support/FlyPad</code>.</li>
+            <li>Untitled tabs and the list of open tabs are kept in <code>~/Library/Application Support/FlyPad</code> on a Mac and in <code>%APPDATA%\FlyPad</code> on Windows. On Windows the editor's web view also keeps its own cache in <code>%LOCALAPPDATA%\FlyPadData</code>.</li>
             <li>Files you open are read and saved in place; FlyPad keeps no copy of them.</li>
-            <li>Closing an untitled tab that has text moves its file to the Trash.</li>
-            <li>Settings are kept in the app's preferences.</li>
+            <li>Closing an untitled tab that has text moves its file to the Trash (the Recycle Bin on Windows).</li>
+            <li>Settings are kept in the app's preferences on a Mac and in <code>settings.json</code> in the same Windows folder.</li>
           </ul>
         </section>
 
