@@ -15,6 +15,11 @@
     <PackageReference Include="Tmds.DBus.Protocol" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="../FlyPad.Linux.Core/FlyPad.Linux.Core.csproj" />
+    <ProjectReference Include="../../../windows/src/FlyPad.Core/FlyPad.Core.csproj" />
+  </ItemGroup>
+
   <!-- The editor page (the macOS app's) and the icon, linked from the repo, not copied into it. -->
   <ItemGroup>
     <Content Include="$(MSBuildThisFileDirectory)../../../App/EditorWeb/**" Link="EditorWeb/%(RecursiveDir)%(Filename)%(Extension)"

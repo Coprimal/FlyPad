@@ -4,4 +4,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>FlyPad.Linux.Core</RootNamespace>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../windows/src/FlyPad.Core/FlyPad.Core.csproj" />
+  </ItemGroup>
 </Project>

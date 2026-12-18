@@ -21,29 +21,11 @@ internal static class Program
         if (args.Contains("--self-check")) return SelfCheck();
 
 #if DEBUG
-        // Phase 3 spikes: `--spike <name>` (or FLYPAD_SPIKE), and every later invocation forwards to the running primary.
-        // Task 12.5 deletes this block and the Debug/ folder.
-        return Spikes.SpikeApp.Run(SpikeName(args), args);
-#else
-        // Before GTK init: the editor and the floating button need X11 (XWayland on Wayland sessions).
-        AllowX11Only();
-
-        var app = Adw.Application.New("com.math2it.flypad", Gio.ApplicationFlags.DefaultFlags);
-        app.OnActivate += (_, _) =>
-        {
-            var window = Adw.ApplicationWindow.New(app);
-            window.SetTitle("FlyPad");
-            window.SetDefaultSize(520, 420);
-            var content = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
-            content.Append(Adw.HeaderBar.New());
-            var label = Gtk.Label.New("Hello from FlyPad on Linux");
-            label.Vexpand = true;
-            content.Append(label);
-            window.SetContent(content);
-            window.Present();
-        };
-        return app.RunWithSynchronizationContext(args);
+        // Phase 3 spikes: `--spike <name>` (or FLYPAD_SPIKE; `--cmd` goes to a running spike). Task 12.5 deletes this block and
+        // the spike files of Debug/.
+        if (SpikeName(args) is not null || args.Contains("--cmd")) return Spikes.SpikeApp.Run(SpikeName(args), args);
 #endif
+        return App.Run(args);
     }
 
 #if DEBUG
