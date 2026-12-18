@@ -1,11 +1,13 @@
-// The application: the Adw.Application, one plain window that hosts the editor (Phase 5; the floating button and panel come
-// in Phase 6), the tabs (Core's TabStore) and the editor host. Debug builds add DebugHooks.
+// The application: the Adw.Application, the floating button and the panel (Phase 6) that hosts the editor, the tabs
+// (Core's TabStore) and the editor host. Debug builds add DebugHooks.
 using System.Text;
 using FlyPad.Core;
 using FlyPad.Core.Bridge;
 using FlyPad.Core.Documents;
 using FlyPad.Linux.Editor;
+using FlyPad.Linux.Float;
 using FlyPad.Linux.Services;
+using FlyPad.Linux.Windowing;
 
 namespace FlyPad.Linux;
 
@@ -17,11 +19,16 @@ internal sealed class App
     private readonly Gtk.Label _placeholder = Gtk.Label.New("Loading\u2026");
     private SessionStore? _sessions;
     private TabStore? _store;
-    private Adw.ApplicationWindow? _window;
+    private SettingsService? _settings;
+    private PanelWindow? _panel;
+    private FloatingButtonWindow? _button;
+    private PanelController? _controller;
     private bool _started;
     /// <summary>The last queued host step; the next one starts after it, so a late answer never shows over a newer switch.</summary>
     private Task _tail = Task.CompletedTask;
     private TaskCompletionSource _loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>The panel's first frame was painted and the editor load started (ends a <see cref="WhenShownAsync"/> wait).</summary>
+    private TaskCompletionSource _painted = new(TaskCreationOptions.RunContinuationsAsynchronously);
 #if DEBUG
     private DebugOptions _options = DebugOptions.None;
 #endif
@@ -46,6 +53,9 @@ internal sealed class App
     public TabStore Store => _store!;
 
     public EditorHost Host => _host;
+
+    /// <summary>Shows, hides and anchors the panel: every way to open or close it (button, hotkey, tray, DEBUGCMD) goes through it.</summary>
+    public PanelController Controller => _controller!;
 
     private int OnCommandLine(Gio.ApplicationCommandLine commandLine)
     {
@@ -101,6 +111,7 @@ internal sealed class App
         var dataDirectory = DataDirectory();
         Directory.CreateDirectory(dataDirectory);
         _sessions = new SessionStore(dataDirectory);
+        _settings = new SettingsService(Path.Combine(dataDirectory, "settings.json"));
         _store = new TabStore(_sessions, Ui.Post, (delay, action) => Ui.After(delay, action), ShellActions.MoveToTrash,
             () => EditorMode.Wysiwyg);
         _host.ViewCreated += OnViewCreated;
@@ -110,16 +121,18 @@ internal sealed class App
         _host.Bridge.Ready += OnReady;
         // The page is untrusted: TabStore.Apply drops an edit for a tab it does not own, or with a stale rev.
         _host.Bridge.Changed += OnChanged;
-        _host.Bridge.Escape += Hide;
+        _host.Bridge.Escape += () => _controller!.Hide();
         _host.Bridge.OpenLink += ShellActions.OpenLink;
         _host.Bridge.Copy += ShellActions.CopyText;
 #if DEBUG
         if (_options.IdleReleaseSeconds is { } seconds) _host.IdleRelease = TimeSpan.FromSeconds(seconds);
-        // No window yet: without one the application would quit after the command line.
+#endif
+        // FlyPad lives in the button and the tray, not in a window: without a hold the application would quit when the
+        // panel is hidden.
         _app.Hold();
-        if (_options.OpenPanel) Show();
-#else
-        Show();
+        CreateFloat();
+#if DEBUG
+        if (_options.OpenPanel) _controller!.Show();
 #endif
     }
 
@@ -139,6 +152,8 @@ internal sealed class App
         try
         {
             _store?.SaveNow();
+            // Settings are written on the thread pool: wait for the queued writes (the last drop or resize).
+            _settings?.WhenWritten().Wait(TimeSpan.FromSeconds(2));
         }
         catch (Exception error)
         {
@@ -147,31 +162,59 @@ internal sealed class App
         Log.Event("quit");
     }
 
-    // ---- Window ------------------------------------------------------------------------------------------------
+    // ---- Button and panel --------------------------------------------------------------------------------------
 
-    private Adw.ApplicationWindow EnsureWindow()
+    private void CreateFloat()
     {
-        if (_window is not null) return _window;
-        var window = Adw.ApplicationWindow.New(_app);
-        window.SetTitle("FlyPad");
-        window.SetDefaultSize(520, 420);
+        PanelWindow? panel = null;
+        var button = new FloatingButtonWindow(_settings!);
+        panel = new PanelWindow(() => new PanelAnchor(button.Frame, button.Edge, button.Display.WorkArea),
+            noInput: ShowWithoutFocus());
         _overlay.AddOverlay(_placeholder);
         _overlay.SetVexpand(true);
-        var content = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
-        content.Append(Adw.HeaderBar.New());
-        content.Append(_overlay);
-        window.SetContent(content);
-#if DEBUG
-        // Debug runs without a button to bring the panel back: closing hides it, and the idle release applies.
-        window.OnCloseRequest += (_, _) =>
+        panel.SetBody(_overlay);
+        // Closing (Alt+F4) only hides: the application stays in the button.
+        panel.Window.OnCloseRequest += (_, _) =>
         {
-            Hide();
+            _controller!.Hide();
             return true;
         };
+        ShellActions.Parent = panel.Window;
+        _panel = panel;
+        _button = button;
+        _controller = new PanelController(panel, button, _settings!);
+        // The panel is on screen with the placeholder when Shown is raised: the editor loads after, never in the click.
+        _controller.Shown += OnPanelShown;
+        _controller.Hidden += OnPanelHidden;
+        Displays.Watch();
+        button.Show();
+    }
+
+    private bool ShowWithoutFocus()
+    {
+#if DEBUG
+        return _options.ShowWithoutFocus;
+#else
+        return false;
 #endif
-        ShellActions.Parent = window;
-        _window = window;
-        return window;
+    }
+
+    private void OnPanelShown()
+    {
+        if (!_host.IsPageLoaded && _loaded.Task.IsCompleted) _loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _host.Show();
+        Log.Event("panel shown");
+        // A page that is still loading opens the active tab when it is done (OnPageLoaded).
+        if (_host.IsPageLoaded) Enqueue(() => ShowActiveAsync(focus: true));
+        _painted.TrySetResult();
+    }
+
+    private void OnPanelHidden()
+    {
+        _host.Hide();
+        // A wait for a first frame that never came ends; the next show starts a new one.
+        _painted.TrySetResult();
+        _painted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private void OnViewCreated(WebKit.WebView view)
@@ -184,37 +227,21 @@ internal sealed class App
     {
         // A hidden window keeps the focused view in its focus chain: clear it, or the view (and the WebKit processes)
         // outlive the release.
-        _window?.SetFocus(null);
+        _panel?.Window.SetFocus(null);
         _overlay.SetChild(null);
         _placeholder.SetVisible(true);
     }
 
-    public void Show()
-    {
-        EnsureWindow().Present();
-        if (!_host.IsPageLoaded && _loaded.Task.IsCompleted) _loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        _host.Show();
-        Log.Event("panel shown");
-        // A page that is still loading opens the active tab when it is done (OnPageLoaded).
-        if (_host.IsPageLoaded) Enqueue(() => ShowActiveAsync(focus: true));
-    }
+    public void Show() => _controller!.Show();
 
-    public void Hide()
-    {
-        _window?.SetVisible(false);
-        _host.Hide();
-        Log.Event("panel hidden");
-    }
+    public void Hide() => _controller!.Hide();
 
-    public void Toggle()
-    {
-        if (_window is { Visible: true }) Hide();
-        else Show();
-    }
+    public void Toggle() => _controller!.Toggle();
 
     /// <summary>The page is loaded and the active tab (and any tab live before a crash) is open.</summary>
     public async Task WhenShownAsync()
     {
+        if (_controller!.IsShown) await _painted.Task;
         if (!_host.IsPageLoaded) await _loaded.Task;
         await _tail;
     }
@@ -312,9 +339,7 @@ internal sealed class App
 
     public void Quit()
     {
-#if DEBUG
         _app.Release();
-#endif
         _app.Quit();
     }
 

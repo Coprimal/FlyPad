@@ -1,4 +1,3 @@
-#if DEBUG
 using System.Runtime.InteropServices;
 
 namespace FlyPad.Linux.Interop;
@@ -14,7 +13,13 @@ internal static class GdkX11
     public static nint Xid(Gtk.Window window)
     {
         if (window.GetSurface() is not { } surface) return 0;
-        return (nint)gdk_x11_surface_get_xid(surface.Handle.DangerousGetHandle());
+        try
+        {
+            return (nint)gdk_x11_surface_get_xid(surface.Handle.DangerousGetHandle());
+        }
+        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return 0;
+        }
     }
 }
-#endif

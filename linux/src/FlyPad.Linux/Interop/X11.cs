@@ -1,4 +1,3 @@
-#if DEBUG
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -12,8 +11,7 @@ namespace FlyPad.Linux.Interop;
 /// connection on its own thread). Every call goes through <see cref="TryRun{T}"/>: under one lock, with Xlib's error
 /// handler swapped for a no-op one and an <c>XSync</c> at the end, so the sequence's errors (a window that is gone gives
 /// BadWindow) reach that handler, never Xlib's default one, which calls <c>exit()</c>. <c>XSetErrorHandler</c> is
-/// process-global: during a sequence an error on another connection is ignored too (Uno's handler would only log it);
-/// 
+/// process-global: during a sequence an error on another connection is ignored too.
 /// </summary>
 internal static unsafe class X11
 {
@@ -368,4 +366,3 @@ internal static unsafe class X11
     [DllImport(Lib, ExactSpelling = true)]
     public static extern int XDisplayHeight(nint display, int screen);
 }
-#endif

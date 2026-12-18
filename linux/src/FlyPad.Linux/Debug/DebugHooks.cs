@@ -62,14 +62,14 @@ internal static class DebugHooks
         switch (parts[0])
         {
             case "show":
-                app.Show();
+                app.Controller.Show();
                 await app.WhenShownAsync();
                 break;
             case "hide":
-                app.Hide();
+                app.Controller.Hide();
                 break;
             case "toggle":
-                app.Toggle();
+                app.Controller.Toggle();
                 await app.WhenShownAsync();
                 break;
             case "newTab":
