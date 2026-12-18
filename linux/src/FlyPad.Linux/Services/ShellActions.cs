@@ -66,6 +66,19 @@ internal static class ShellActions
         }
     }
 
+    /// <summary>The error beep (a refused close, a failed save).</summary>
+    public static void Beep()
+    {
+        try
+        {
+            Gdk.Display.GetDefault()?.Beep();
+        }
+        catch (Exception error)
+        {
+            Log.Event("beep failed", ("error", error.GetType().Name));
+        }
+    }
+
     /// <summary>Moves a file to the trash (TabStore's trash for closed untitled tabs). Throws on failure.</summary>
     public static void MoveToTrash(string path) => Gio.Functions.FileNewForPath(path).Trash(null);
 }

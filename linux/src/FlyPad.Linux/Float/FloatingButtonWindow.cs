@@ -1,4 +1,5 @@
 using FlyPad.Core;
+using FlyPad.Linux.Panel;
 using FlyPad.Linux.Services;
 using FlyPad.Linux.Windowing;
 
@@ -69,8 +70,13 @@ internal sealed class FloatingButtonWindow
         drag.OnDragUpdate += (_, _) => MoveWhilePressed();
         drag.OnDragEnd += (_, _) => Release();
         _window.AddController(drag);
+        // Files dropped on the button (spike S2): the panel opens them.
+        FileDrops.Attach(_window, (paths, _, _) => FilesDropped?.Invoke(paths));
         _display = Displays.Primary();
     }
+
+    /// <summary>Files from the file manager were dropped on the button (local paths).</summary>
+    public event Action<IReadOnlyList<string>>? FilesDropped;
 
     /// <summary>A click (posted: it runs after the gesture's handler returned).</summary>
     public event Action? Clicked;

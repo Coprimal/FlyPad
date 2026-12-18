@@ -65,6 +65,8 @@ internal sealed class PanelWindow
         keys.OnKeyPressed += (_, args) =>
         {
             if (args.Keyval != 0xff1b) return false; // GDK_KEY_Escape
+            // A popover, menu, dialog or rename field is open: it takes the Escape (the panel stays).
+            if (EscapePassThrough?.Invoke() == true) return false;
             EscapePressed?.Invoke();
             return true;
         };
@@ -94,6 +96,9 @@ internal sealed class PanelWindow
 
     /// <summary>Escape was pressed in the panel.</summary>
     public event Action? EscapePressed;
+
+    /// <summary>True while Escape belongs to something open inside the panel (a popover, a dialog, the rename field).</summary>
+    public Func<bool>? EscapePassThrough { get; set; }
 
     /// <summary>A resize ended; the size in logical px, rounded.</summary>
     public event Action<ScreenSize>? Resized;

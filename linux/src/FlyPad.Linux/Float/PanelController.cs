@@ -43,6 +43,7 @@ internal sealed class PanelController
         _settings = settings;
         panel.ActiveChanged += OnActiveChanged;
         panel.EscapePressed += OnEscape;
+        panel.EscapePassThrough = () => _busy > 0;
         panel.Resized += OnResized;
         panel.MoveStarted += () => _moved = false;
         panel.Moving += MoveButtonAlong;
@@ -72,6 +73,9 @@ internal sealed class PanelController
         get => _settings.Current.PanelPinned;
         set => _settings.Update(settings => settings with { PanelPinned = value });
     }
+
+    /// <summary>A FlyPad dialog, popover, menu or portal request is open (see <see cref="BeginBusy"/>).</summary>
+    public bool IsBusy => _busy > 0;
 
     /// <summary>
     /// A FlyPad dialog, popover, menu or portal request is open: the panel does not hide on focus loss or Esc until the
