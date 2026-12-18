@@ -1,10 +1,12 @@
 // The panel window: the tab row (WinUI TabView), the toolbar and the editor area over the window's backdrop. Mac:
 // PanelRootView and TabBarView (App/Panel) and EditorPanel (App/Float). Float/PanelController places, shows and hides it
-// and Phase 7 fills the Settings tab and the Update button.
+// the Settings tab (Settings/SettingsView) and the Update button.
 using FlyPad.Core;
 using FlyPad.Core.Bridge;
 using FlyPad.Core.Documents;
+using FlyPad.Controls;
 using FlyPad.Services;
+using FlyPad.Settings;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
@@ -42,6 +44,7 @@ public sealed partial class PanelWindow : Window
 
     private readonly PanelEditorModel _model;
     private readonly SettingsService _settings;
+    private readonly ThemeService _theme;
     private readonly Dictionary<Guid, TabEntry> _tabEntries = [];
     /// <summary>Each file's path as the toolbar shows it, once its <c>.git</c> lookup finished.</summary>
     private readonly Dictionary<string, string> _displayPaths = new(StringComparer.OrdinalIgnoreCase);
@@ -67,16 +70,17 @@ public sealed partial class PanelWindow : Window
     /// <summary>A "Save changes?" dialog is up.</summary>
     private bool _closeDialogOpen;
 
-    internal PanelWindow(SettingsService settings)
+    internal PanelWindow(SettingsService settings, ThemeService theme, UpdateService updates)
     {
         InitializeComponent();
         _settings = settings;
+        _theme = theme;
         DispatcherQueue dispatcher = DispatcherQueue.GetForCurrentThread();
         _model = new PanelEditorModel(settings, dispatcher)
         {
             HidePanel = RequestHide,
             IsWindowActive = () => _isActive,
-            PageTheme = () => Root.ActualTheme == ElementTheme.Light ? EditorTheme.Light : EditorTheme.Dark,
+            PageTheme = () => _theme.Resolved == Core.Settings.AppearanceMode.Light ? EditorTheme.Light : EditorTheme.Dark,
             AskSaveChanges = AskSaveChangesAsync,
             PickSavePath = PickSavePathAsync,
         };
@@ -90,14 +94,17 @@ public sealed partial class PanelWindow : Window
         };
 
         Title = "FlyPad";
-        Root.RequestedTheme = settings.Current.Appearance switch
+        Root.RequestedTheme = theme.Element;
+        theme.Changed += () =>
         {
-            Core.Settings.AppearanceMode.Dark => ElementTheme.Dark,
-            Core.Settings.AppearanceMode.Light => ElementTheme.Light,
-            _ => ElementTheme.Default,
+            Root.RequestedTheme = theme.Element;
+            _model.ThemeChanged();
         };
         string backdrop = PanelBackdrop.Apply(this, Root);
         SetUpChrome();
+        SettingsPage = new SettingsView(settings, updates, _model.SetWrap);
+        SettingsPage.UpdateRequested += () => UpdateRequested?.Invoke();
+        SettingsHost.Children.Add(SettingsPage);
         EditorArea.Children.Insert(0, _model.Host.WebView);
         SetUpToolbar();
         SetUpTabs();
@@ -110,7 +117,11 @@ public sealed partial class PanelWindow : Window
         Tabs.TabStripDragOver += (_, e) => { if (AcceptFiles(e)) e.Handled = true; };
         // The tab list's own drag events can hide the line before this runs, so the spot is read from the drop itself.
         Tabs.TabStripDrop += (_, e) => OpenDropped(e, DropIndexAt(e.GetPosition(DropLayer)));
-        Activated += (_, e) => _isActive = e.WindowActivationState != WindowActivationState.Deactivated;
+        Activated += (_, e) =>
+        {
+            _isActive = e.WindowActivationState != WindowActivationState.Deactivated;
+            if (!_isActive) ShortcutRecorder.CancelActive();
+        };
         AppWindow.Closing += OnClosing;
         _model.Host.WebViewReplaced += old =>
         {
@@ -128,6 +139,9 @@ public sealed partial class PanelWindow : Window
 
     /// <summary>Esc, the page's Esc, or the window's close: PanelController hides the panel (and gives the keyboard back).</summary>
     internal event Action? HideRequested;
+
+    /// <summary>The Settings tab's content (App wires the hotkey recorder to the global hotkey).</summary>
+    internal SettingsView SettingsPage { get; }
 
     /// <summary>Between <see cref="Show"/> and <see cref="Hide"/>.</summary>
     internal bool IsShown => _model.IsPanelShown;
@@ -148,14 +162,9 @@ public sealed partial class PanelWindow : Window
     internal void Hide()
     {
         if (!_model.IsPanelShown) return;
+        ShortcutRecorder.CancelActive();
         AppWindow.Hide();
         _model.PanelDidHide();
-    }
-
-    internal void Toggle()
-    {
-        if (_model.IsPanelShown) Hide();
-        else Show();
     }
 
     /// <summary>A new untitled tab (the tray's New Tab).</summary>
@@ -167,17 +176,17 @@ public sealed partial class PanelWindow : Window
         if (paths.Count > 0) _model.Open(paths);
     }
 
-    /// <summary>Shows the Settings tab (the tray's Settings…, Phase 6).</summary>
+    /// <summary>Shows the Settings tab (the tray's Settings…).</summary>
     internal void OpenSettings() => _model.OpenSettings();
 
-    /// <summary>Phase 7.3: the green Update button next to "+" while an update waits (null hides it).</summary>
+    /// <summary>The green Update button next to "+" while an update waits (null hides it).</summary>
     internal void ShowUpdate(string? version)
     {
         UpdateButton.Visibility = version is null ? Visibility.Collapsed : Visibility.Visible;
         ToolTipService.SetToolTip(UpdateButton, version is null ? null : $"Install FlyPad {version}");
     }
 
-    /// <summary>The Update button was clicked (Phase 7.3 installs).</summary>
+    /// <summary>The Update button (or the Settings tab's "Update to FlyPad X") was clicked: App installs.</summary>
     internal event Action? UpdateRequested;
 
     /// <summary>Quit: the editors' last edits and every write, then the session (never asks). No dialog opens after it.</summary>
@@ -349,6 +358,7 @@ public sealed partial class PanelWindow : Window
         SettingsHost.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
         if (settings && !_settingsShown)
         {
+            SettingsPage.Sync();
             // The hidden editor gives up the keyboard, so typing never edits the previous tab unseen.
             Tabs.Focus(FocusState.Programmatic);
         }
@@ -851,6 +861,8 @@ public sealed partial class PanelWindow : Window
     /// </summary>
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // The hotkey recorder takes every key (Esc cancels it, not the panel).
+        if (ShortcutRecorder.IsRecordingActive) return;
         bool ctrl = IsDown(VirtualKey.Control);
         bool shift = IsDown(VirtualKey.Shift);
         bool alt = e.KeyStatus.IsMenuKeyDown;

@@ -80,15 +80,25 @@ internal sealed class HotkeyService : IDisposable
         return HotkeyResult.Registered;
     }
 
+    /// <summary>Unregisters the hotkey (the Settings recorder needs its keys); <see cref="Register"/> brings it back.</summary>
+    public void Suspend() => Unregister();
+
     public void Dispose()
     {
         Unregister();
         _window.Dispose();
     }
 
-    /// <summary>"Ctrl+Shift+Space": the keys as the log and Settings show them.</summary>
+    /// <summary>"Ctrl+Shift+Space": the keys as the log and Settings show them. The key name may come from a hand-edited
+    /// settings.json: only ASCII letters and digits, at most 12, are kept.</summary>
     public static string Describe(Hotkey hotkey) =>
-        string.Concat(hotkey.Ctrl ? "Ctrl+" : "", hotkey.Shift ? "Shift+" : "", hotkey.Alt ? "Alt+" : "", hotkey.Win ? "Win+" : "", hotkey.Key);
+        string.Concat(hotkey.Ctrl ? "Ctrl+" : "", hotkey.Shift ? "Shift+" : "", hotkey.Alt ? "Alt+" : "", hotkey.Win ? "Win+" : "", SafeKey(hotkey.Key));
+
+    private static string SafeKey(string key)
+    {
+        string kept = new(key.Where(char.IsAsciiLetterOrDigit).Take(12).ToArray());
+        return kept.Length == 0 ? "?" : kept;
+    }
 
     /// <summary>The virtual-key code of a key name: <c>Space</c>, a letter A-Z, a digit 0-9 or F1-F24; null otherwise.</summary>
     internal static uint? VirtualKey(string key)

@@ -83,8 +83,6 @@ internal sealed class PanelController : IDisposable
         settings.Changed += UpdateHook;
     }
 
-    public bool IsShown => _panel.IsShown;
-
     /// <summary>Whether a point (physical pixels) is on FlyPad's tray icon: a click there is not outside.</summary>
     public Func<Point, bool>? IsOnTrayIcon { get; set; }
 

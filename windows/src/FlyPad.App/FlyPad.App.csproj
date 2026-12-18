@@ -18,6 +18,9 @@
     <ApplicationIcon>Assets\FlyPad.ico</ApplicationIcon>
     <!-- Program.cs is the entry point (Velopack, single instance); the XAML compiler must not generate a Main. -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <!-- QA builds (-p:FlyPadUpdateOverride=true): the update feed may come from FLYPAD_UPDATE_URL (Services/UpdateService).
+         Appended here, never passed as -p:DefineConstants, which would replace DISABLE_XAML_GENERATED_MAIN. -->
+    <DefineConstants Condition="'$(FlyPadUpdateOverride)' == 'true'">$(DefineConstants);UPDATE_URL_OVERRIDE</DefineConstants>
     <!-- CsWin32 (NativeMethods.txt) generates unsafe code. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Never PublishTrimmed or NativeAOT: CsWin32 classic COM interop breaks under trimming and AOT. -->

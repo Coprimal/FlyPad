@@ -16,12 +16,16 @@ public partial class App : Application
 {
     private DispatcherQueue? _dispatcher;
     private SettingsService? _settings;
+    private ThemeService? _theme;
+    private UpdateService? _updates;
     private PanelWindow? _panel;
     private FloatingButtonWindow? _button;
     private PanelController? _controller;
     private HotkeyService? _hotkeys;
     private TrayIcon? _tray;
     private Hotkey? _hotkey;
+    /// <summary>The Settings recorder is recording: the global hotkey stays off until it ends.</summary>
+    private bool _recordingHotkey;
     private bool _quitting;
 
     public App()
@@ -45,7 +49,9 @@ public partial class App : Application
             return;
         }
         _settings = new SettingsService(AppPaths.SettingsFile);
-        _panel = new PanelWindow(_settings);
+        _theme = new ThemeService(_settings, _dispatcher);
+        _updates = new UpdateService(_settings, _dispatcher);
+        _panel = new PanelWindow(_settings, _theme, _updates);
         _button = new FloatingButtonWindow(_settings, _dispatcher);
         _controller = new PanelController(_panel, _button, _settings, _dispatcher);
         _button.AboutRequested += ShowAbout;
@@ -55,6 +61,12 @@ public partial class App : Application
         StartHotkey();
         StartTray();
         _settings.Changed += SettingsChanged;
+        _panel.SettingsPage.RecordingChanged += HotkeyRecording;
+        _panel.UpdateRequested += _updates.ApplyAndRestart;
+        _updates.Changed += UpdatesChanged;
+        _updates.ExitRequested += Quit;
+        _theme.Changed += () => AboutWindow.Retheme(_theme.Resolved);
+        _updates.Start();
 
         IReadOnlyList<string> files = Program.FileArguments(Environment.GetCommandLineArgs().Skip(1));
         if (files.Count == 0) return;
@@ -83,8 +95,29 @@ public partial class App : Application
             return;
         }
         _hotkeys.Pressed += () => _dispatcher?.TryEnqueue(() => _controller?.Toggle());
-        _hotkey = _settings!.Current.Hotkey;
-        _hotkeys.Register(_hotkey);
+        ApplyHotkey();
+    }
+
+    /// <summary>Registers the setting's hotkey; Settings shows "in use" when another app has it.</summary>
+    private void ApplyHotkey()
+    {
+        if (_hotkeys is null || _settings is null) return;
+        _hotkey = _settings.Current.Hotkey;
+        _panel?.SettingsPage.SetHotkeyResult(_hotkeys.Register(_hotkey));
+    }
+
+    /// <summary>The recorder needs the hotkey's keys while it records; the setting registers again when it ends.</summary>
+    private void HotkeyRecording(bool recording)
+    {
+        _recordingHotkey = recording;
+        if (recording) _hotkeys?.Suspend();
+        else ApplyHotkey();
+    }
+
+    /// <summary>The Update button and the tray follow the update service.</summary>
+    private void UpdatesChanged()
+    {
+        _panel?.ShowUpdate(_updates?.State == UpdateState.Ready ? _updates.PendingVersion : null);
     }
 
     private void StartTray()
@@ -104,6 +137,15 @@ public partial class App : Application
         _tray.NewTabRequested += () => _controller?.NewTab();
         _tray.SettingsRequested += () => _controller?.ShowSettings();
         _tray.AboutRequested += ShowAbout;
+        _tray.CanCheckForUpdates = () => _updates?.CanCheck == true;
+        _tray.PendingUpdate = () => _updates?.State == UpdateState.Ready ? _updates.PendingVersion : null;
+        // The result shows in the Settings tab: open it so the click has a visible answer.
+        _tray.CheckForUpdatesRequested += () =>
+        {
+            _controller?.ShowSettings();
+            _updates?.CheckNow();
+        };
+        _tray.UpdateRequested += () => _updates?.ApplyAndRestart();
         _tray.QuitRequested += Quit;
     }
 
@@ -112,14 +154,10 @@ public partial class App : Application
     {
         if (_settings is null) return;
         if (_button is not null) _button.IsHidden = !_settings.Current.ShowFloatingButton;
-        if (_hotkeys is not null && _settings.Current.Hotkey != _hotkey)
-        {
-            _hotkey = _settings.Current.Hotkey;
-            _hotkeys.Register(_hotkey);
-        }
+        if (!_recordingHotkey && _settings.Current.Hotkey != _hotkey) ApplyHotkey();
     }
 
-    private void ShowAbout() => AboutWindow.ShowOrActivate(_settings?.Current.Appearance ?? AppearanceMode.Dark);
+    private void ShowAbout() => AboutWindow.ShowOrActivate(_theme?.Resolved ?? AppearanceMode.Dark);
 
     private void Quit() => _ = QuitAsync();
 
@@ -142,6 +180,8 @@ public partial class App : Application
             AppLog.Info($"quit flush failed: {error.GetType().Name}");
         }
         _tray?.Dispose();
+        _updates?.Dispose();
+        _theme?.Dispose();
         _hotkeys?.Dispose();
         _controller?.Dispose();
         _button?.Dispose();

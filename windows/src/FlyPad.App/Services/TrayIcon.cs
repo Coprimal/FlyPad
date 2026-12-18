@@ -13,7 +13,7 @@ namespace FlyPad.Services;
 /// <summary>
 /// The tray icon (the app's .ico) on a hidden top-level window. A left click (or Enter on the focused icon) raises
 /// <see cref="Clicked"/>; a right click opens the menu, in macOS's order: Show/Hide Panel, New Tab, Settings…, About
-/// FlyPad, Check for Updates… (Phase 7 enables it), Quit FlyPad. The icon comes back when Explorer restarts
+/// FlyPad, Check for Updates… ("Update to FlyPad X…" once one is downloaded), Quit FlyPad. The icon comes back when Explorer restarts
 /// ("TaskbarCreated"). Every action is posted to the UI thread, so none runs inside the window procedure. UI thread only.
 /// </summary>
 internal sealed class TrayIcon : IDisposable
@@ -55,10 +55,16 @@ internal sealed class TrayIcon : IDisposable
 
     public event Action? QuitRequested;
 
-    /// <summary>Phase 7: whether "Check for Updates…" is enabled, and what it does.</summary>
+    /// <summary>Whether "Check for Updates…" is enabled.</summary>
     public Func<bool> CanCheckForUpdates { get; set; } = () => false;
 
+    /// <summary>The version of a downloaded update (the entry then reads "Update to FlyPad X…"), or null.</summary>
+    public Func<string?> PendingUpdate { get; set; } = () => null;
+
     public event Action? CheckForUpdatesRequested;
+
+    /// <summary>"Update to FlyPad X…" was chosen.</summary>
+    public event Action? UpdateRequested;
 
     /// <summary>Whether <paramref name="point"/> (physical pixels) is on the icon (in the taskbar or its overflow, when shown).</summary>
     public unsafe bool Contains(System.Drawing.Point point)
@@ -82,17 +88,24 @@ internal sealed class TrayIcon : IDisposable
         _window.Dispose();
     }
 
-    private IReadOnlyList<MenuEntry> MenuItems() =>
-    [
-        new("Show/Hide Panel", () => ToggleRequested?.Invoke()),
-        new("New Tab", () => NewTabRequested?.Invoke()),
-        new("Settings…", () => SettingsRequested?.Invoke()),
-        MenuEntry.Separator,
-        new("About FlyPad", () => AboutRequested?.Invoke()),
-        new("Check for Updates…", () => CheckForUpdatesRequested?.Invoke(), Enabled: CanCheckForUpdates()),
-        MenuEntry.Separator,
-        new("Quit FlyPad", () => QuitRequested?.Invoke()),
-    ];
+    private IReadOnlyList<MenuEntry> MenuItems()
+    {
+        string? pending = PendingUpdate();
+        MenuEntry update = pending is null
+            ? new("Check for Updates…", () => CheckForUpdatesRequested?.Invoke(), Enabled: CanCheckForUpdates())
+            : new($"Update to FlyPad {pending}…", () => UpdateRequested?.Invoke());
+        return
+        [
+            new("Show/Hide Panel", () => ToggleRequested?.Invoke()),
+            new("New Tab", () => NewTabRequested?.Invoke()),
+            new("Settings…", () => SettingsRequested?.Invoke()),
+            MenuEntry.Separator,
+            new("About FlyPad", () => AboutRequested?.Invoke()),
+            update,
+            MenuEntry.Separator,
+            new("Quit FlyPad", () => QuitRequested?.Invoke()),
+        ];
+    }
 
     private LRESULT? OnMessage(uint message, WPARAM wParam, LPARAM lParam)
     {

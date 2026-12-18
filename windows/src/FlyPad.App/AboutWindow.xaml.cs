@@ -33,19 +33,8 @@ public sealed partial class AboutWindow : Window
     {
         InitializeComponent();
         Title = "About FlyPad";
-        Root.RequestedTheme = appearance switch
-        {
-            AppearanceMode.Dark => ElementTheme.Dark,
-            AppearanceMode.Light => ElementTheme.Light,
-            _ => ElementTheme.Default,
-        };
+        ApplyAppearance(appearance);
         PanelBackdrop.Apply(this, Root);
-        AppWindow.TitleBar.PreferredTheme = appearance switch
-        {
-            AppearanceMode.Dark => TitleBarTheme.Dark,
-            AppearanceMode.Light => TitleBarTheme.Light,
-            _ => TitleBarTheme.UseDefaultAppMode,
-        };
         string logo = Path.Combine(AppContext.BaseDirectory, "Assets", "logo.png");
         if (File.Exists(logo)) Logo.Source = new BitmapImage(new Uri(logo)) { DecodePixelWidth = 128 };
         Version? version = typeof(AboutWindow).Assembly.GetName().Version;
@@ -61,6 +50,25 @@ public sealed partial class AboutWindow : Window
             Close();
         };
         SetUpChrome();
+    }
+
+    /// <summary>The theme of the open window, if any (the theme changed).</summary>
+    internal static void Retheme(AppearanceMode appearance) => _current?.ApplyAppearance(appearance);
+
+    private void ApplyAppearance(AppearanceMode appearance)
+    {
+        Root.RequestedTheme = appearance switch
+        {
+            AppearanceMode.Dark => ElementTheme.Dark,
+            AppearanceMode.Light => ElementTheme.Light,
+            _ => ElementTheme.Default,
+        };
+        AppWindow.TitleBar.PreferredTheme = appearance switch
+        {
+            AppearanceMode.Dark => TitleBarTheme.Dark,
+            AppearanceMode.Light => TitleBarTheme.Light,
+            _ => TitleBarTheme.UseDefaultAppMode,
+        };
     }
 
     /// <summary>Shows the window, or brings the open one to the front.</summary>

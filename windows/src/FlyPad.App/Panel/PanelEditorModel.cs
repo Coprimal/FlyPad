@@ -634,13 +634,23 @@ internal sealed class PanelEditorModel : IDisposable
     public bool ToggleWrap()
     {
         if (ActiveMode == EditorMode.Wysiwyg || IsSettingsActive) return false;
-        Wrap = !Wrap;
+        SetWrap(!Wrap);
+        return true;
+    }
+
+    /// <summary>Sets "Wrap long lines" (the toolbar's toggle and the Settings tab's switch): saved, sent to the editor, the toolbar follows.</summary>
+    public void SetWrap(bool on)
+    {
+        if (Wrap == on) return;
+        Wrap = on;
         AppLog.Info($"wrap {(Wrap ? "on" : "off")}");
         _settings.Update(settings => settings with { WordWrap = Wrap });
         _ = Host.SetWrapAsync(Wrap);
         NotifyChanged();
-        return true;
     }
+
+    /// <summary>The theme changed: the page follows (the window's own chrome follows its root element).</summary>
+    public void ThemeChanged() => Enqueue(async () => await Host.SetThemeAsync(PageTheme()));
 
     /// <summary>Whether the panel stays open on a click outside it (the toolbar's pin; Phase 6 acts on it).</summary>
     public bool PanelPinned => _settings.Current.PanelPinned;

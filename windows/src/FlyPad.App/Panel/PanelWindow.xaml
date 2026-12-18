@@ -46,7 +46,7 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <!-- Shown while an update waits (Phase 7.3). -->
+                    <!-- Shown while an update waits. -->
                     <Button
                         x:Name="UpdateButton"
                         Grid.Column="0"
@@ -136,10 +136,8 @@
                     Visibility="Collapsed"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </Grid>
-            <!-- The Settings tab (Phase 7 fills it). -->
-            <Grid x:Name="SettingsHost" Visibility="Collapsed" Padding="16">
-                <TextBlock Text="Settings" Style="{StaticResource SubtitleTextBlockStyle}" />
-            </Grid>
+            <!-- The Settings tab (SettingsView is added by the code). -->
+            <Grid x:Name="SettingsHost" Visibility="Collapsed" />
         </Grid>
     </Grid>
 </Window>

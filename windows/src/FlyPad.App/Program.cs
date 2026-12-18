@@ -1,5 +1,6 @@
 // The entry point (the csproj defines DISABLE_XAML_GENERATED_MAIN): what the generated Main does, plus Velopack and a
 // single instance. As PopGuy's Program.cs.
+using FlyPad.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
@@ -31,7 +32,8 @@ public static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        VelopackApp.Build().Run();
+        // Uninstall removes the Run value too: it would start a FlyPad that is gone.
+        VelopackApp.Build().OnBeforeUninstallFastCallback(_ => DisableLaunchAtLogin()).Run();
         WinRT.ComWrappersSupport.InitializeComWrappers();
         if (!IsHarnessRun(args) && RedirectedToRunningInstance()) return;
 
@@ -60,6 +62,19 @@ public static class Program
             }
         }
         return paths;
+    }
+
+    /// <summary>A failure leaves the value (it starts nothing once uninstalled): the uninstall must go on.</summary>
+    private static void DisableLaunchAtLogin()
+    {
+        try
+        {
+            LaunchAtLogin.SetEnabled(false);
+        }
+        catch (Exception)
+        {
+            // Nothing to report from the uninstaller.
+        }
     }
 
     private static bool IsHarnessRun(string[] args)
