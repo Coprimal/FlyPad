@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Linux-only logic that needs no GTK (D-Bus, update checks). Platform-neutral logic stays in windows/src/FlyPad.Core. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>FlyPad.Linux.Core</RootNamespace>
+  </PropertyGroup>
+</Project>

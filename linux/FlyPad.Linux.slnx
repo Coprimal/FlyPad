@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FlyPad.Linux/FlyPad.Linux.csproj" />
+    <Project Path="src/FlyPad.Linux.Core/FlyPad.Linux.Core.csproj" />
+  </Folder>
+</Solution>
