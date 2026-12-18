@@ -8,8 +8,8 @@
 :root {
   color-scheme: light;
 
-  --flypad-font: -apple-system, BlinkMacSystemFont, system-ui, 'Helvetica Neue', Helvetica, Arial, sans-serif;
-  --flypad-font-code: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace;
+  --flypad-font: -apple-system, BlinkMacSystemFont, system-ui, 'Segoe UI Variable', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --flypad-font-code: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, 'Cascadia Mono', Consolas, monospace;
   /* Text on the glass: macOS label and secondary label. */
   --flypad-text: rgba(0, 0, 0, 0.85);
   --flypad-text-secondary: rgba(0, 0, 0, 0.55);

@@ -12,6 +12,15 @@
 #   - release : `gh release create` with that tag, the zip asset, and the notes;
 #               the sibling .dmg (manual-download asset) is uploaded when present
 #
+# --windows <dir> (the scripts/ship.sh flow) makes it the shared macOS + Windows release:
+# it also needs the `## [X.Y.Z]` section of windows/CHANGELOG.md; the release body becomes
+# `## macOS` + the macOS section, `## Windows` + the Windows section, then
+# windows/scripts/install-notes.md (the Sparkle sibling file keeps the macOS section only).
+# The release is created as a draft, the zip, the DMG and the 8 Windows assets of <dir> (the packages
+# from windows/scripts/vm-release.sh) are uploaded, and only then it is published as Latest:
+# Latest never lacks its Windows packages (a Velopack feed without its nupkg breaks updates),
+# and a failed step leaves an unpublished draft, never a broken public release.
+#
 # This does NOT build/sign/notarize (build-and-notarize.sh) or commit anything. It only
 # creates + pushes the tag and the GitHub Release. scripts/ship.sh runs the whole chain.
 #
@@ -25,24 +34,59 @@
 #   scripts/publish-release.sh                    # zip = release/export/FlyPad-<HEAD version>.zip
 #   scripts/publish-release.sh release/export/FlyPad-1.0.0.zip
 #   scripts/publish-release.sh --yes [<zip>]      # no prompt
+#   scripts/publish-release.sh --windows release/windows/1.0.0 release/export/FlyPad-1.0.0.zip
 #   GH_REPO=owner/repo scripts/publish-release.sh # another GitHub repo
 #
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CHANGELOG="$REPO_ROOT/CHANGELOG.md"
+WINDOWS_CHANGELOG="$REPO_ROOT/windows/CHANGELOG.md"
+INSTALL_NOTES="$REPO_ROOT/windows/scripts/install-notes.md"
+USAGE="usage: scripts/publish-release.sh [--yes|-y] [--windows <dir>] [<notarized-zip>]"
 GH_REPO="${GH_REPO:-Coprimal/FlyPad}"
+
+# The `## [X.Y.Z]` section of changelog $1 for version $2, without its heading: the lines
+# between `## [X.Y.Z]` and the next `## ` header, leading and trailing blank lines trimmed
+# in the END block (portable to BSD/macOS awk).
+changelog_section() {
+  awk -v ver="$2" '
+    BEGIN { gsub(/\./, "\\.", ver) }         # escape dots so 1.0.0 is literal, not wildcard
+    capture && /^## / { exit }                # stop at the next section (or a duplicate header)
+    $0 ~ ("^## \\[" ver "\\]") { capture=1; next }
+    capture { buf[n++]=$0 }
+    END {
+      start=0;   while (start < n   && buf[start] ~ /^[[:space:]]*$/) start++
+      end=n-1;   while (end >= start && buf[end]  ~ /^[[:space:]]*$/) end--
+      for (i = start; i <= end; i++) print buf[i]
+    }
+  ' "$1"
+}
 
 # --- 0. Args & tools -------------------------------------------------------
 YES=false
 ZIP=""
-for arg in "$@"; do
-  case "$arg" in
+WINDOWS_DIR=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --yes|-y) YES=true ;;
-    -*) echo "usage: scripts/publish-release.sh [--yes|-y] [<notarized-zip>]" >&2; exit 1 ;;
-    *) ZIP="$arg" ;;
+    --windows)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "$USAGE" >&2; exit 1; }
+      WINDOWS_DIR="$2"; shift ;;
+    -*) echo "$USAGE" >&2; exit 1 ;;
+    *) ZIP="$1" ;;
   esac
+  shift
 done
+
+if [[ -n "$WINDOWS_DIR" ]]; then
+  # Checked first, before the zip and before any network or git action.
+  [[ -d "$WINDOWS_DIR" ]] || { echo "error: Windows packages folder not found: $WINDOWS_DIR" >&2; exit 1; }
+  WINDOWS_DIR="$(cd "$WINDOWS_DIR" && pwd)"
+  compgen -G "$WINDOWS_DIR/*" >/dev/null || { echo "error: $WINDOWS_DIR is empty" >&2; exit 1; }
+  [[ -f "$WINDOWS_CHANGELOG" ]] || { echo "error: $WINDOWS_CHANGELOG not found" >&2; exit 1; }
+  [[ -f "$INSTALL_NOTES" ]]     || { echo "error: $INSTALL_NOTES not found" >&2; exit 1; }
+fi
 
 if [[ -n "$ZIP" ]]; then
   # Resolve the zip before cd so a path relative to the caller's directory still works.
@@ -73,6 +117,21 @@ if [[ "$(printf '%s\n' "$VERSION" | wc -l | tr -d ' ')" != "1" ]]; then
 fi
 TAG="v$VERSION"
 
+# The 8 Windows assets (never built-from.txt): all must be in <dir> before anything is published.
+WINDOWS_FILES=()
+if [[ -n "$WINDOWS_DIR" ]]; then
+  for arch in x64 arm64; do
+    for name in "FlyPad-win-$arch-Setup.exe" "FlyPad-win-$arch-Portable.zip" \
+                "FlyPad-$VERSION-win-$arch-full.nupkg" "releases.win-$arch.json"; do
+      [[ -f "$WINDOWS_DIR/$name" ]] || { echo "error: $WINDOWS_DIR/$name not found (windows/scripts/vm-release.sh build)." >&2; exit 1; }
+      WINDOWS_FILES+=("$WINDOWS_DIR/$name")
+    done
+  done
+  # Built from the release commit (HEAD) and not a QA build: checked before anything is tagged or uploaded.
+  "$REPO_ROOT/windows/scripts/vm-release.sh" check "$VERSION" --sha "$(git rev-parse HEAD)" "$WINDOWS_DIR" >/dev/null \
+    || { echo "error: $WINDOWS_DIR is not a release build of HEAD (windows/scripts/vm-release.sh check says why)." >&2; exit 1; }
+fi
+
 if [[ -z "$ZIP" ]]; then
   ZIP="$REPO_ROOT/release/export/FlyPad-$VERSION.zip"
   [[ -f "$ZIP" ]] || { echo "error: zip not found: $ZIP (run scripts/build-and-notarize.sh first)" >&2; exit 1; }
@@ -89,28 +148,30 @@ fi
 "$REPO_ROOT/scripts/check-release-zip.sh" "$ZIP" "$VERSION"
 
 # --- 3. Extract the CHANGELOG section for this version ----------------------
-# Capture lines between `## [X.Y.Z]` and the next `## ` header, then trim leading
-# and trailing blank lines in the END block (portable to BSD/macOS awk).
-NOTES_BODY="$(awk -v ver="$VERSION" '
-  BEGIN { gsub(/\./, "\\.", ver) }          # escape dots so 1.0.0 is literal, not wildcard
-  capture && /^## / { exit }                # stop at the next section (or a duplicate header)
-  $0 ~ ("^## \\[" ver "\\]") { capture=1; next }
-  capture { buf[n++]=$0 }
-  END {
-    start=0;   while (start < n   && buf[start] ~ /^[[:space:]]*$/) start++
-    end=n-1;   while (end >= start && buf[end]  ~ /^[[:space:]]*$/) end--
-    for (i = start; i <= end; i++) print buf[i]
-  }
-' "$CHANGELOG")"
+NOTES_BODY="$(changelog_section "$CHANGELOG" "$VERSION")"
 if [[ -z "$(printf '%s' "$NOTES_BODY" | tr -d '[:space:]')" ]]; then
   echo "error: no '## [$VERSION] - <date>' section with content found in CHANGELOG.md." >&2
   echo "       add the release notes for $VERSION before publishing." >&2
   exit 1
 fi
+if [[ -n "$WINDOWS_DIR" ]]; then
+  WINDOWS_NOTES_BODY="$(changelog_section "$WINDOWS_CHANGELOG" "$VERSION")"
+  if [[ -z "$(printf '%s' "$WINDOWS_NOTES_BODY" | tr -d '[:space:]')" ]]; then
+    echo "error: no '## [$VERSION]' section with content found in windows/CHANGELOG.md." >&2
+    echo "       add the Windows release notes for $VERSION before publishing." >&2
+    exit 1
+  fi
+fi
 
 # Path fixed here (for the confirmation echo); written only after the confirm below
 # so an aborted run leaves no stray file behind.
 NOTES_FILE="$(dirname "$ZIP")/FlyPad-${VERSION}.md"
+# The GitHub release body: the Sparkle notes, or both platforms' notes with --windows.
+RELEASE_NOTES_FILE="$NOTES_FILE"
+if [[ -n "$WINDOWS_DIR" ]]; then
+  RELEASE_NOTES_FILE="$(mktemp)"
+  trap 'rm -f "$RELEASE_NOTES_FILE"' EXIT
+fi
 
 # --- 4. Pre-flight checks --------------------------------------------------
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
@@ -151,6 +212,9 @@ echo "  tag     : $TAG  (at $(git rev-parse --short HEAD) on branch $BRANCH)"
 echo "  repo    : $GH_REPO"
 echo "  zip     : $ZIP"
 echo "  notes   : $NOTES_FILE"
+if [[ -n "$WINDOWS_DIR" ]]; then
+  echo "  windows : $WINDOWS_DIR ($(find "$WINDOWS_DIR" -maxdepth 1 -type f | wc -l | tr -d ' ') files)"
+fi
 echo
 if [[ "$YES" == false ]]; then
   read -r -p "Proceed? [y/N] " reply
@@ -159,21 +223,44 @@ fi
 
 # --- 6. Tag + GitHub Release -----------------------------------------------
 printf '%s\n' "$NOTES_BODY" > "$NOTES_FILE"
+if [[ -n "$WINDOWS_DIR" ]]; then
+  {
+    printf '## macOS\n\n%s\n\n## Windows\n\n%s\n\n' "$NOTES_BODY" "$WINDOWS_NOTES_BODY"
+    cat "$INSTALL_NOTES"
+  } > "$RELEASE_NOTES_FILE"
+fi
 
 echo "==> Tagging $TAG"
 git tag -a "$TAG" -m "FlyPad $VERSION"
 git push origin "$TAG"
 
+# With --windows the release stays a draft (not public) until every asset is uploaded.
+CREATE_ARGS=(--repo "$GH_REPO" --title "FlyPad $VERSION" --notes-file "$RELEASE_NOTES_FILE")
+[[ -z "$WINDOWS_DIR" ]] || CREATE_ARGS+=(--draft)
+
 echo "==> Creating GitHub Release $TAG"
-if ! gh release create "$TAG" "$ZIP" \
-  --repo "$GH_REPO" \
-  --title "FlyPad $VERSION" \
-  --notes-file "$NOTES_FILE"; then
+if ! gh release create "$TAG" "$ZIP" "${CREATE_ARGS[@]}"; then
   echo "error: gh release create failed. The tag $TAG was already pushed." >&2
   echo "       fix the issue, then re-run gh release create, or delete the tag:" >&2
   echo "         git push origin :refs/tags/$TAG && git tag -d $TAG" >&2
+  if [[ -n "$WINDOWS_DIR" ]]; then
+    echo "       (re-run it with --draft, then upload the DMG and the 8 Windows assets of $WINDOWS_DIR and publish it with" >&2
+    echo "       gh release edit $TAG --repo $GH_REPO --draft=false --latest; first" >&2
+    echo "       'gh release delete $TAG --repo $GH_REPO --yes' if a draft release $TAG was left behind)" >&2
+  fi
   exit 1
 fi
+
+# --windows only: a step after the draft was created failed ($1). Nothing is public yet.
+draft_failed() {
+  echo "error: $1 The release $TAG is still an unpublished draft; the tag $TAG was already pushed." >&2
+  echo "       fix the issue, then upload the assets and publish it:" >&2
+  echo "         gh release upload $TAG <the DMG, if missing> <the 8 Windows assets of $WINDOWS_DIR> --repo $GH_REPO --clobber &&" >&2
+  echo "           gh release edit $TAG --repo $GH_REPO --draft=false --latest" >&2
+  echo "       or delete the draft and the tag:" >&2
+  echo "         gh release delete $TAG --repo $GH_REPO --yes && git push origin :refs/tags/$TAG && git tag -d $TAG" >&2
+  exit 1
+}
 
 # Upload the DMG as the manual-download asset if it exists next to the zip.
 # A raw .zip can break when extracted with third-party unarchivers (._* files pollute
@@ -181,10 +268,24 @@ fi
 DMG="$(dirname "$ZIP")/FlyPad-${VERSION}.dmg"
 if [[ -f "$DMG" ]]; then
   echo "==> Uploading DMG: $DMG"
-  gh release upload "$TAG" "$DMG" --repo "$GH_REPO"
+  if [[ -n "$WINDOWS_DIR" ]]; then
+    gh release upload "$TAG" "$DMG" --repo "$GH_REPO" || draft_failed "DMG upload failed."
+  else
+    gh release upload "$TAG" "$DMG" --repo "$GH_REPO"
+  fi
 else
   echo "warning: DMG not found at $DMG - attach it manually:" >&2
   echo "         gh release upload \"$TAG\" <path-to-dmg> --repo $GH_REPO" >&2
+fi
+
+# The Windows packages (Setup.exe, Portable.zip, full nupkg and Velopack feed per
+# architecture): the feed and its nupkg must be in the same release for updates.
+# Then publish the draft as Latest, with every asset already in place.
+if [[ -n "$WINDOWS_DIR" ]]; then
+  echo "==> Uploading Windows packages: $WINDOWS_DIR"
+  gh release upload "$TAG" "${WINDOWS_FILES[@]}" --repo "$GH_REPO" || draft_failed "Windows packages upload failed."
+  echo "==> Publishing $TAG as Latest"
+  gh release edit "$TAG" --repo "$GH_REPO" --draft=false --latest || draft_failed "publishing the draft failed."
 fi
 
 echo

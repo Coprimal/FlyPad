@@ -1,8 +1,9 @@
-// Headless contract test of the committed bundle: loads App/EditorWeb/editor.html in Playwright's WebKit.
-// Run with `npm run smoke` (the script sets PLAYWRIGHT_BROWSERS_PATH). Later tasks add cases.
+// Headless contract test of the committed bundle: loads App/EditorWeb/editor.html in Playwright's WebKit (WKWebView,
+// macOS) and Chromium (WebView2, Windows). Run with `npm run smoke` (the script sets PLAYWRIGHT_BROWSERS_PATH).
+// A case with `engines` runs only in those engines.
 // Drives the page through the bridge `window.flypad` (src/main.ts); with no native handler the page
 // queues its messages in `window.__flypadOutbox`.
-import { webkit } from 'playwright'
+import { chromium, webkit } from 'playwright'
 import { statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -10,8 +11,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const webDir = join(here, '../../App/EditorWeb')
 const pageURL = pathToFileURL(join(webDir, 'editor.html')).href
+const shimPath = join(here, '../../windows/src/FlyPad.Core/Bridge/bridge-shim.js')
 
-const metrics = {}
+// Reset per engine.
+let metrics = {}
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -66,6 +69,34 @@ function countPageListeners() {
     return remove.call(this, type, listener, options)
   }
   window.__flypadListeners = () => live.size
+}
+
+// A stand-in for WebView2's `window.chrome.webview`: captures what the page posts (JSON round trip, as WebView2
+// serializes it) in `__webviewSent` and delivers host messages through `__webviewDispatch(data)`.
+function fakeWebView() {
+  const listeners = []
+  window.__webviewSent = []
+  window.chrome = window.chrome || {}
+  window.chrome.webview = {
+    postMessage: (message) => window.__webviewSent.push(JSON.parse(JSON.stringify(message))),
+    addEventListener: (type, listener) => {
+      if (type === 'message') listeners.push(listener)
+    },
+  }
+  window.__webviewDispatch = (data) => listeners.forEach((listener) => listener({ data }))
+}
+
+function hostCall(page, id, name, args) {
+  return page.evaluate(([i, n, a]) => window.__webviewDispatch({ type: '__call', id: i, name: n, args: a }), [id, name, args])
+}
+
+async function hostReply(page, id) {
+  const handle = await page.waitForFunction(
+    (i) => window.__webviewSent.find((m) => m.type === '__reply' && m.id === i),
+    id,
+    { timeout: 5000 },
+  )
+  return handle.jsonValue()
 }
 
 const cases = [
@@ -361,37 +392,138 @@ const cases = [
       metrics.cycleLevel = after
     },
   },
+  {
+    name: 'bridge shim round trip',
+    engines: ['chromium'],
+    async beforeLoad(page) {
+      await page.addInitScript(fakeWebView)
+      await page.addInitScript({ path: shimPath })
+    },
+    async run(page) {
+      const installed = await page.evaluate(
+        () => window.__flypadShim === true && typeof window.webkit?.messageHandlers?.flypad?.postMessage === 'function',
+      )
+      assert(installed, 'the shim did not install over the fake chrome.webview')
+      const options = { text: '# Hi', kind: 'markdown', filename: 'Untitled.md', mode: 'wysiwyg', wrap: true, rev: 1 }
+      await hostCall(page, 1, 'open', ['t', options])
+      const opened = await hostReply(page, 1)
+      assert(opened.ok === true, `open reply: ${JSON.stringify(opened)}`)
+      await hostCall(page, 2, 'flush', [])
+      const flushed = await hostReply(page, 2)
+      assert(flushed.ok === true && Array.isArray(flushed.value), `flush reply: ${JSON.stringify(flushed)}`)
+      const sent = await page.evaluate(() => window.__webviewSent)
+      assert(sent.some((m) => m.type === 'ready' && m.tabId === 't'), `no ready through the shim: ${JSON.stringify(sent)}`)
+      assert(((await outbox(page)) ?? []).length === 0, 'messages went to __flypadOutbox, not the shim')
+      // Host shortcuts typed in the editor reach the host as {type: 'key'}; a plain letter is not forwarded.
+      await page.click('.ProseMirror')
+      await page.keyboard.press('Control+Tab')
+      await page.keyboard.press('Alt+KeyZ')
+      await page.keyboard.press('Control+KeyS')
+      await page.keyboard.press('KeyQ')
+      const keys = await page.evaluate(() => window.__webviewSent.filter((m) => m.type === 'key'))
+      const expected = [
+        { type: 'key', key: 'tab', ctrl: true, shift: false, alt: false },
+        { type: 'key', key: 'z', ctrl: false, shift: false, alt: true },
+        { type: 'key', key: 's', ctrl: true, shift: false, alt: false },
+      ]
+      assert(JSON.stringify(keys) === JSON.stringify(expected), `key messages: ${JSON.stringify(keys)}`)
+      // AZERTY's Ctrl+Z (undo) sits on the physical W key: letters match by character, so it is not Ctrl+W.
+      const azertyUndo = await page.evaluate(() => {
+        const before = window.__webviewSent.length
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'z', ctrlKey: true, cancelable: true }))
+        return window.__webviewSent.slice(before).filter((m) => m.type === 'key')
+      })
+      assert(azertyUndo.length === 0, `AZERTY Ctrl+Z was forwarded: ${JSON.stringify(azertyUndo)}`)
+      // BÉPO types é on the physical W key: a Latin letter is that letter, so Ctrl+é is not Ctrl+W.
+      const bepo = await page.evaluate(() => {
+        const before = window.__webviewSent.length
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'é', ctrlKey: true, cancelable: true }))
+        return window.__webviewSent.slice(before).filter((m) => m.type === 'key')
+      })
+      assert(bepo.length === 0, `BÉPO Ctrl+é was forwarded as a shortcut: ${JSON.stringify(bepo)}`)
+    },
+  },
+  {
+    name: 'Ctrl-click on a link in the text posts openLink through the shim; a plain click does not',
+    engines: ['chromium'],
+    async beforeLoad(page) {
+      await page.addInitScript(fakeWebView)
+      await page.addInitScript({ path: shimPath })
+    },
+    async run(page) {
+      await open(page, 't', markdownTab('[x](https://example.com)\n'))
+      const link = page.locator('.ProseMirror a[href]')
+      await link.waitFor({ timeout: 5000 })
+      const openLinks = () => page.evaluate(() => window.__webviewSent.filter((m) => m.type === 'openLink'))
+      await link.click()
+      assert((await openLinks()).length === 0, `a plain click posted openLink: ${JSON.stringify(await openLinks())}`)
+      // A dispatched click: Chromium on a macOS host turns a real Ctrl-click into a context menu with no click,
+      // while WebView2 on Windows fires the click.
+      await link.dispatchEvent('click', { ctrlKey: true, button: 0 })
+      const sent = await openLinks()
+      assert(sent.length === 1 && sent[0].url === 'https://example.com', `openLink: ${JSON.stringify(sent)}`)
+    },
+  },
+  {
+    name: 'Ctrl-click on a link in the text does not post openLink without the Windows shim (macOS context menu)',
+    engines: ['webkit'],
+    async run(page) {
+      await open(page, 't', markdownTab('[x](https://example.com)\n'))
+      const link = page.locator('.ProseMirror a[href]')
+      await link.waitFor({ timeout: 5000 })
+      // WebKit fires contextmenu and then a click with ctrlKey for this press.
+      await link.click({ modifiers: ['Control'] })
+      assert((await outbox(page, 'openLink')).length === 0, `Ctrl-click posted openLink: ${JSON.stringify(await outbox(page, 'openLink'))}`)
+      await link.click({ modifiers: ['Meta'] })
+      const sent = await outbox(page, 'openLink')
+      assert(sent.length === 1 && sent[0].url === 'https://example.com', `Cmd-click openLink: ${JSON.stringify(sent)}`)
+    },
+  },
 ]
 
-const browser = await webkit.launch()
+// Chromium runs as the full Chrome for Testing build (channel 'chromium'): the default headless shell's GPU process
+// cannot load its ICU data on this macOS and the browser quits ("GPU process isn't usable").
+const engines = [
+  ['webkit', webkit, {}],
+  ['chromium', chromium, { channel: 'chromium' }],
+]
+
 let failed = 0
-try {
-  for (const testCase of cases) {
-    const page = await browser.newPage()
-    const errors = []
-    page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
-    page.on('console', (message) => {
-      if (message.type() === 'error') errors.push(`console: ${message.text()}`)
-    })
-    try {
-      if (testCase.setup) await page.addInitScript(testCase.setup)
-      await page.goto(pageURL)
-      await testCase.run(page)
-      assert(errors.length === 0, 'page reported errors')
-      console.log(`ok   ${testCase.name}`)
-    } catch (error) {
-      failed++
-      console.log(`FAIL ${testCase.name}\n  ${error.message}`)
-      for (const line of errors) console.log(`  ${line}`)
-    } finally {
-      await page.close()
+for (const [engineName, engine, launchOptions] of engines) {
+  metrics = {}
+  const engineCases = cases.filter((c) => !c.engines || c.engines.includes(engineName))
+  let engineFailed = 0
+  const browser = await engine.launch(launchOptions)
+  try {
+    for (const testCase of engineCases) {
+      const page = await browser.newPage()
+      const errors = []
+      page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
+      page.on('console', (message) => {
+        if (message.type() === 'error') errors.push(`console: ${message.text()}`)
+      })
+      try {
+        if (testCase.setup) await page.addInitScript(testCase.setup)
+        if (testCase.beforeLoad) await testCase.beforeLoad(page)
+        await page.goto(pageURL)
+        await testCase.run(page)
+        assert(errors.length === 0, 'page reported errors')
+        console.log(`ok   [${engineName}] ${testCase.name}`)
+      } catch (error) {
+        engineFailed++
+        console.log(`FAIL [${engineName}] ${testCase.name}\n  ${error.message}`)
+        for (const line of errors) console.log(`  ${line}`)
+      } finally {
+        await page.close()
+      }
     }
+  } finally {
+    await browser.close()
   }
-} finally {
-  await browser.close()
+  failed += engineFailed
+  console.log(`${engineName}: ${engineCases.length - engineFailed}/${engineCases.length} passed`)
+  console.log(`${engineName} cold ready: ${metrics.readyMs == null ? 'n/a' : Math.round(metrics.readyMs)} ms (performance.now() at the first editor ready, from navigation start)`)
+  if (metrics.cycleLevel) console.log(`${engineName} 3-tab level after 200 cycles: ${JSON.stringify(metrics.cycleLevel)}`)
 }
-console.log(`${cases.length - failed}/${cases.length} passed`)
 console.log(`editor.js: ${statSync(join(webDir, 'editor.js')).size} bytes`)
-console.log(`cold ready: ${metrics.readyMs == null ? 'n/a' : Math.round(metrics.readyMs)} ms (performance.now() at the first editor ready, from navigation start)`)
-if (metrics.cycleLevel) console.log(`3-tab level after 200 cycles: ${JSON.stringify(metrics.cycleLevel)}`)
 process.exit(failed > 0 ? 1 : 0)

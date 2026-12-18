@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>FlyPad: a floating scratchpad for code and Markdown on macOS</title>
-    <meta name="description" content="FlyPad is a floating scratchpad for code and Markdown on macOS. A small button opens a glass panel with tabs, a WYSIWYG Markdown editor and syntax highlighting, and saves as you type." />
+    <title>FlyPad: a floating scratchpad for code and Markdown on macOS and Windows</title>
+    <meta name="description" content="FlyPad is a floating scratchpad for code and Markdown on macOS and Windows. A small button opens a glass panel with tabs, a WYSIWYG Markdown editor and syntax highlighting, and saves as you type." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://flypad.coprimal.dev/" />
-    <meta property="og:title" content="FlyPad: a floating scratchpad for code and Markdown on macOS" />
-    <meta property="og:description" content="A floating scratchpad for code and Markdown, always one click away on macOS." />
+    <meta property="og:title" content="FlyPad: a floating scratchpad for code and Markdown on macOS and Windows" />
+    <meta property="og:description" content="A floating scratchpad for code and Markdown, always one click away on macOS and Windows." />
     <meta property="og:image" content="https://flypad.coprimal.dev/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -73,14 +73,21 @@
       <main>
         <section class="hero">
           <h1>FlyPad</h1>
-          <p>A floating scratchpad for code and Markdown, always one click away on macOS.</p>
+          <p>A floating scratchpad for code and Markdown, always one click away on macOS and Windows.</p>
           <div class="actions">
             <a
               class="button button--primary"
               href="https://github.com/Coprimal/FlyPad/releases/latest"
               target="_blank"
               rel="noopener noreferrer"
-              >Download</a
+              >Download for macOS</a
+            >
+            <a
+              class="button button--primary"
+              href="https://github.com/Coprimal/FlyPad/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Download for Windows</a
             >
             <a
               class="button button--secondary"
@@ -90,7 +97,7 @@
               >GitHub</a
             >
           </div>
-          <p class="note">macOS 15+ · Apple silicon &amp; Intel · Free &amp; open source (MIT)</p>
+          <p class="note">macOS 15+ · Apple silicon &amp; Intel<br />Windows 10 (1809+) &amp; 11 · x64 &amp; Arm64<br />Free &amp; open source (MIT)</p>
         </section>
 
         <button class="poster-button" type="button" data-zoom aria-label="View screenshot full screen">
@@ -104,7 +111,7 @@
           />
         </button>
 
-        <p class="note">The background is blurred and dimmed in this demo to keep the focus on FlyPad. On your Mac, the windows behind it stay as they are.</p>
+        <p class="note">The background is blurred and dimmed in this demo to keep the focus on FlyPad. On your computer, the windows behind it stay as they are.</p>
 
         <section id="features">
           <h2>Features</h2>
@@ -124,8 +131,8 @@
         <section id="get-started">
           <h2>Get started</h2>
           <ol class="steps">
-            <li>Download FlyPad from the <a href="https://github.com/Coprimal/FlyPad/releases/latest" target="_blank" rel="noopener noreferrer">releases page</a> and drag it to Applications.</li>
-            <li>Click the floating button, or press <code>⌃⇧Space</code>, to open the panel.</li>
+            <li>Download FlyPad from the <a href="https://github.com/Coprimal/FlyPad/releases/latest" target="_blank" rel="noopener noreferrer">releases page</a>. On a Mac, drag it to Applications. On Windows, run <code>FlyPad-win-x64-Setup.exe</code> (<code>FlyPad-win-arm64-Setup.exe</code> on an Arm PC); FlyPad is not code-signed yet, so if SmartScreen warns, click <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+            <li>Click the floating button, or press <code>⌃⇧Space</code> (<code>Ctrl+Shift+Space</code> on Windows), to open the panel.</li>
             <li>Start typing, or drop a file on the panel to open it in a new tab.</li>
           </ol>
           <p class="note">Settings opens in a tab: hotkey, theme, default Markdown mode, launch at login. FlyPad updates itself.</p>

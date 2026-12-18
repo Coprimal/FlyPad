@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 #
-# ship.sh - End-to-end local release: build -> sign -> notarize -> GitHub Release -> appcast
-#           -> Homebrew cask.
+# ship.sh - End-to-end local release, macOS + Windows in one GitHub Release: Windows build in
+#           the Windows VM -> macOS build -> sign -> notarize -> GitHub Release (draft, both
+#           platforms' assets, then Latest) -> appcast -> Homebrew cask.
 #
 # Run this AFTER the version-bump commit (scripts/bump-version.sh + CHANGELOG.md) is pushed
 # to main. It chains scripts/build-and-notarize.sh, scripts/publish-release.sh,
 # scripts/publish-appcast.sh and scripts/publish-cask.sh with no interactive prompts. Before building it requires: branch
 # main, HEAD == origin/main (only pushed commits ship), gh authenticated, a public GH_REPO (Sparkle
 # and Homebrew download the release assets anonymously), a clean tree of tracked files, a non-empty
-# `## [X.Y.Z]` CHANGELOG.md section, no existing tag vX.Y.Z (the bump check), and a committed editor
+# `## [X.Y.Z]` section in CHANGELOG.md and windows/CHANGELOG.md, <Version> in
+# windows/Directory.Build.props equal to MARKETING_VERSION, no existing tag vX.Y.Z (the bump
+# check), and a committed editor
 # bundle (App/EditorWeb) that a fresh `npm ci && npm run build` in editor/ reproduces exactly.
 #
 # Prereqs (one-time - docs/RELEASING.md section 0, details in each script's header):
@@ -21,6 +24,8 @@
 #   - push rights on the Homebrew tap Coprimal/homebrew-tap (TAP_REPO), for scripts/publish-cask.sh
 #   - GH_REPO public (making it public is the owner's decision - docs/RELEASING.md section 0)
 #   - Node and npm, for the editor bundle check
+#   - the Windows VM free (windows/scripts/vm-release.sh): when it is busy this exits 75 before
+#     anything is built or published; re-run later
 #
 # Usage:
 #   scripts/ship.sh
@@ -84,6 +89,21 @@ NOTES_BODY="$(awk -v ver="$VERSION" '
 [[ -n "$(printf '%s' "$NOTES_BODY" | tr -d '[:space:]')" ]] \
   || { echo "error: no '## [$VERSION]' section with content in CHANGELOG.md - add the release notes first." >&2; exit 1; }
 
+# Windows: the single version source must equal MARKETING_VERSION, and its changelog needs the
+# release notes too (publish-release.sh --windows reads both).
+WIN_VERSION="$(git show HEAD:windows/Directory.Build.props 2>/dev/null \
+  | sed -nE 's/^[[:space:]]*<Version>([0-9]+\.[0-9]+\.[0-9]+)<\/Version>.*/\1/p' | head -1)"
+[[ "$WIN_VERSION" == "$VERSION" ]] \
+  || { echo "error: <Version> in windows/Directory.Build.props is '${WIN_VERSION:-missing}', expected $VERSION (scripts/bump-version.sh $VERSION)." >&2; exit 1; }
+WIN_NOTES_BODY="$(awk -v ver="$VERSION" '
+  BEGIN { gsub(/\./, "\\.", ver) }
+  capture && /^## / { exit }
+  $0 ~ ("^## \\[" ver "\\]") { capture=1; next }
+  capture { print }
+' windows/CHANGELOG.md 2>/dev/null || true)"
+[[ -n "$(printf '%s' "$WIN_NOTES_BODY" | tr -d '[:space:]')" ]] \
+  || { echo "error: no '## [$VERSION]' section with content in windows/CHANGELOG.md - add the Windows release notes first." >&2; exit 1; }
+
 # Bump check - refuse before building: a re-run must never overwrite release/export/ or spend
 # a notarization on a version that is already tagged.
 TAG="v$VERSION"
@@ -109,14 +129,39 @@ if [[ -n "$(git status --porcelain -- App/EditorWeb)" ]]; then
 fi
 
 ZIP="release/export/FlyPad-$VERSION.zip"
+WIN_DIR="release/windows/$VERSION"
+WIN_VM="windows/scripts/vm-release.sh"
 
 echo "========================================"
 echo "  Shipping FlyPad v$VERSION"
 echo "========================================"
 echo
 
-# Step 1 - Build, sign, notarize, DMG (Keychain prompt -> Always Allow)
-echo "==> Step 1/4: build + notarize"
+# Step 1 - Windows first, in the Windows VM, from the release commit (git archive of the sha: no
+# tag is needed). Skipped when release/windows/X.Y.Z already passes `check` for this sha. Exit 75 =
+# VM busy: nothing was built or published, so just re-run later.
+echo "==> Step 1/5: Windows build (Windows VM)"
+if "$WIN_VM" check "$VERSION" --sha "$release_sha" "$WIN_DIR" >/dev/null 2>&1; then
+  echo "    $WIN_DIR already holds the Windows build of $release_sha"
+else
+  if [[ -e "$WIN_DIR" ]]; then
+    stale="$WIN_DIR.stale-$(date +%Y%m%d-%H%M%S)"
+    echo "    $WIN_DIR is not a build of $release_sha: moved to $stale (kept, not deleted)"
+    mv "$WIN_DIR" "$stale"
+  fi
+  win_rc=0
+  "$WIN_VM" build "$TAG" --sha "$release_sha" || win_rc=$?
+  if [[ "$win_rc" == 75 ]]; then
+    echo "error: Windows VM busy - nothing was built or published, re-run later." >&2
+    exit 75
+  fi
+  [[ "$win_rc" == 0 ]] || { echo "error: the Windows build failed (exit $win_rc); nothing was published." >&2; exit 1; }
+  "$WIN_VM" check "$VERSION" --sha "$release_sha" "$WIN_DIR" \
+    || { echo "error: the Windows build of $VERSION failed its check; nothing was published." >&2; exit 1; }
+fi
+
+# Step 2 - Build, sign, notarize, DMG (Keychain prompt -> Always Allow)
+echo "==> Step 2/5: macOS build + notarize"
 scripts/build-and-notarize.sh
 
 if [[ "$(git rev-parse HEAD)" != "$release_sha" || -n "$(git status --porcelain --untracked-files=no)" ]]; then
@@ -124,16 +169,16 @@ if [[ "$(git rev-parse HEAD)" != "$release_sha" || -n "$(git status --porcelain 
   exit 1
 fi
 
-# Step 2 - Tag + GitHub Release (zip + DMG uploaded)
-echo "==> Step 2/4: tag + GitHub Release"
-scripts/publish-release.sh --yes "$ZIP"
+# Step 3 - Tag + draft GitHub Release (zip, DMG and the Windows packages uploaded), then Latest
+echo "==> Step 3/5: tag + GitHub Release"
+scripts/publish-release.sh --yes --windows "$WIN_DIR" "$ZIP"
 
-# Step 3 - Generate + commit + push the appcast
-echo "==> Step 3/4: appcast"
+# Step 4 - Generate + commit + push the appcast
+echo "==> Step 4/5: appcast"
 scripts/publish-appcast.sh "$ZIP"
 
-# Step 4 - Homebrew cask in the tap (re-runnable on its own if it fails)
-echo "==> Step 4/4: Homebrew cask"
+# Step 5 - Homebrew cask in the tap (re-runnable on its own if it fails)
+echo "==> Step 5/5: Homebrew cask"
 scripts/publish-cask.sh "$VERSION" \
   || { echo "error: the release and appcast are out, but the cask was not updated." >&2
        echo "       fix the cause, then run: scripts/publish-cask.sh $VERSION" >&2; exit 1; }
@@ -142,6 +187,7 @@ echo
 echo "========================================"
 echo "  FlyPad v$VERSION shipped!"
 echo "  GitHub : https://github.com/$GH_REPO/releases/tag/v$VERSION"
+echo "  Windows: $(find "$WIN_DIR" -maxdepth 1 -type f ! -name built-from.txt -exec basename {} \; | sort | tr '\n' ' ')"
 echo "  Appcast: https://flypad.coprimal.dev/appcast.xml (after the pages.yml run)"
 echo "  Brew   : brew install --cask coprimal/tap/flypad"
 echo "========================================"
