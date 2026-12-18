@@ -31,40 +31,42 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <TabView
-            x:Name="Tabs"
-            Grid.Row="0"
-            VerticalAlignment="Top"
-            IsAddTabButtonVisible="True"
-            CanReorderTabs="True"
-            CanDragTabs="False"
-            AllowDropTabs="True"
-            TabWidthMode="SizeToContent">
-            <TabView.TabStripFooter>
-                <Grid ColumnSpacing="4">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <!-- Shown while an update waits. -->
-                    <Button
-                        x:Name="UpdateButton"
-                        Grid.Column="0"
-                        Visibility="Collapsed"
-                        Padding="10,2,10,2"
-                        VerticalAlignment="Center"
-                        Background="{ThemeResource SystemFillColorSuccessBrush}"
-                        Foreground="White">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE896;" FontSize="12" />
-                            <TextBlock Text="Update" />
-                        </StackPanel>
-                    </Button>
+        <!-- The tab row: the Update button sits beside the TabView, not in its footer, which a full row squeezes out. -->
+        <Grid Grid.Row="0" ColumnSpacing="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TabView
+                x:Name="Tabs"
+                Grid.Column="0"
+                VerticalAlignment="Top"
+                IsAddTabButtonVisible="True"
+                CanReorderTabs="True"
+                CanDragTabs="False"
+                AllowDropTabs="True"
+                TabWidthMode="SizeToContent">
+                <TabView.TabStripFooter>
                     <!-- The empty tab-row space: it moves the window. -->
-                    <Grid x:Name="TabDragArea" Grid.Column="1" MinWidth="48" Background="Transparent" />
-                </Grid>
-            </TabView.TabStripFooter>
-        </TabView>
+                    <Grid x:Name="TabDragArea" MinWidth="48" Background="Transparent" />
+                </TabView.TabStripFooter>
+            </TabView>
+            <!-- Shown while an update waits. -->
+            <Button
+                x:Name="UpdateButton"
+                Grid.Column="1"
+                Visibility="Collapsed"
+                Margin="0,0,6,0"
+                Padding="10,2,10,2"
+                VerticalAlignment="Center"
+                Background="{ThemeResource SystemFillColorSuccessBrush}"
+                Foreground="White">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE896;" FontSize="12" />
+                    <TextBlock Text="Update" />
+                </StackPanel>
+            </Button>
+        </Grid>
 
         <!-- Files dragged over the tab row: the line where their tabs open. -->
         <Canvas x:Name="DropLayer" Grid.Row="0" IsHitTestVisible="False">

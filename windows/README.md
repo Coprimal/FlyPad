@@ -92,13 +92,37 @@ windows/scripts/vm-release.sh check X.Y.Z --sha <40-hex sha> [--qa] [DIR]
 - Output: `release/windows/X.Y.Z/` (8 assets plus `built-from.txt`, two lines: `sha=<40 hex>` and `qa=0|1`); `--qa` writes `release/windows/qa-X.Y.Z/` (`--out` must be named `qa-*`; a release build refuses such a name), never published. `check` requires `qa=0`, `check --qa` requires `qa=1`; `publish-release.sh --windows` runs `check` for HEAD first. A stale `release/windows/X.Y.Z` makes `build` refuse: `ship.sh` moves it to `X.Y.Z.stale-<time>` first. Only the 8 assets are uploaded.
 - `--qa` is the only way to get the `FlyPadUpdateOverride` build; a non-QA build refuses to run when that variable is set on the host or in the guest.
 - VM folders: `C:\Build\FlyPad\release\{src,publish,pack,out}` (deleted after each build) and `C:\Build\FlyPad\tools` (vpk 1.2.161, kept). Mac side: `~/Downloads/FlyPadRelease-src`, `FlyPadRelease-tools`.
-- `windows/scripts/vm-install.ps1` (`-Setup`, `-Portable`, `-Uninstall`, `-Launch`) installs a build for QA under `C:\FlyPadQA`. Setup runs with `--silent`; the uninstall path is untested until Phase 9.
+- `windows/scripts/vm-install.ps1` (`-Setup`, `-Portable`, `-Uninstall`, `-Launch`; run it with `powershell -ExecutionPolicy Bypass -File`, the VM blocks scripts) installs a build for QA under `C:\FlyPadQA`. Setup runs with `--silent`; the uninstall path was exercised in the Phase 9 QA.
 - `scripts/bump-version.sh` keeps `<Version>` in `windows/Directory.Build.props` equal to `MARKETING_VERSION`.
 - Release body = `## macOS` + `## Windows` + install notes.
 
 ## Data folders
 
 Settings and logs live under `%APPDATA%\FlyPad` (`settings.json`, `Logs\`); the WebView2 profile is `%LOCALAPPDATA%\FlyPadData\WebView2`. Launch at login is the `HKCU\...\Run` value `FlyPad`.
+
+## QA (2026-12-18)
+
+Installed QA builds 0.0.901 and 0.0.902 (`vm-release.sh build ... --qa`, Windows 11 24H2 arm64 VM, one display) from the Phase 9 commit. Fixtures in `C:\FlyPadQA`.
+
+Passed on the installed arm64 build:
+- Setup `--silent`, shortcut, launch from `%LOCALAPPDATA%\FlyPad\current`; the button shows about 3 s after the first launch.
+- Button opens the panel toward free space without covering it; the panel takes focus; Esc, outside click (pin off) and pin on; dragging the button with the panel open moves both.
+- Tabs: new, switch, Ctrl+W, Ctrl+Shift+Tab; untitled tabs and a file draft survive quit and relaunch; Quit from the button's menu; hotkey.
+- Files: LF and CRLF (Ctrl+S keeps CRLF), `.py` code view, 10 MB+ and non-UTF-8 show "unavailable", external edit reloads, a deleted file's tab is struck through; close asks Save / Don't Save / Cancel (Cancel and Don't Save tried; the file stays unchanged).
+- Real Ctrl-click on a link opens the browser once; a plain click only shows the link bubble.
+- TOC, WYSIWYG/Source, Alt+Z, slash menu inside the panel, theme System/Light/Dark, Settings, tray menu (Check for Updates is enabled), About shows 0.0.901.
+- 9.2 release-source tolerance: with `FLYPAD_UPDATE_URL` unset the check reads `Coprimal/FlyPad` and ends "up to date", no exception.
+- 9.3 updater 0.0.901 to 0.0.902 through a local feed: the Update button appears, the app restarts as 0.0.902, tabs, untitled text and settings survive; the Run value (`%LOCALAPPDATA%\FlyPad\FlyPad.exe`, the Velopack stub) starts `current\FlyPad.exe`. `vm-install.ps1 -Uninstall` removes the install, the shortcut and the Run value.
+- 9.4 x64 (PE 0x8664, emulated): panel, typing, quit, relaunch, text restored.
+- 9.5 missing WebView2 runtime (`WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` to a missing folder): the "needs the Microsoft Edge WebView2 Runtime" window with its link, no crash.
+
+Fixed during QA:
+- The Update button sat in the TabView footer and was cut off when the tab row was full. It now sits beside the TabView in the tab row.
+- `vm-release.ps1` splatted a one-element array that PowerShell had unrolled to a string, so `-p:FlyPadUpdateOverride=...` reached MSBuild as single characters; the value is now typed `[string[]]`, and the guest leaves the sources folder before deleting it.
+
+Not re-run on the installed build (checked in Phases 5 to 7 on the Debug build, same code): Ctrl+S on a missing file's tab, an outside change under unsaved edits, drop to open, per-display placement (the VM has one display), the code language list, click timings.
+
+Observed, not fixed: a second launch with file arguments sent before the first instance has finished starting (about 10 s) opened nothing. Launching again once it is up works.
 
 ## Spike results (2026-12-17)
 

@@ -299,10 +299,22 @@ check_status() {
 EOF
 }
 
+# Best effort: the guest could still swap a link in between the check and the write. The folders hold only a tar of a
+# committed sha and copies of these scripts, and the guest is this Mac's own test VM.
+refuse_symlinks() {
+  local p
+  for p in "$@"; do
+    if [ -L "$p" ]; then die "$p is a symlink (these folders are shared with the guest): remove it and re-run"; fi
+  done
+}
+
 # Mirrors this checkout's windows/scripts/ to the tools folder the VM runs vm-release.ps1 from. The guest script comes
 # from the working checkout, so for a tag older than HEAD the newer script builds the older sources.
 sync_tools() {
+  # The folders are shared with the guest: never write through a symlink it could have planted.
+  refuse_symlinks "$TOOLS_DIR" "$TOOLS_DIR/windows" "$TOOLS_DIR/windows/scripts"
   mkdir -p "$TOOLS_DIR/windows/scripts"
+  refuse_symlinks "$TOOLS_DIR" "$TOOLS_DIR/windows" "$TOOLS_DIR/windows/scripts"
   rsync -a --checksum --delete --exclude='.DS_Store' "$REPO/windows/scripts/" "$TOOLS_DIR/windows/scripts/"
 }
 
@@ -350,7 +362,7 @@ cmd_check() {
 
 # --- build -------------------------------------------------------------------------------------------------------
 cmd_build() {
-  local out tar tmp partial rc=0 before
+  local out tar stage partial rc=0 before
   check_release_args
   check_no_override
   check_out_name
@@ -364,11 +376,15 @@ cmd_build() {
   check_vm start
 
   tar="$SRC_DIR/$TAG-${SHA:0:7}.tar"
-  tmp="$tar.tmp"
+  refuse_symlinks "$SRC_DIR" "$tar"
   mkdir -p "$SRC_DIR"
+  refuse_symlinks "$SRC_DIR"
+  # Built in a host-only folder, then moved in: mv replaces a link at $tar instead of writing through it.
+  stage="$(mktemp -d)"
   echo "==> sources: git archive $SHA -> $tar"
-  git archive --format=tar -o "$tmp" "$SHA" windows App/EditorWeb assets/logo.png
-  mv -f "$tmp" "$tar"
+  git archive --format=tar -o "$stage/src.tar" "$SHA" windows App/EditorWeb assets/logo.png
+  mv -f "$stage/src.tar" "$tar"
+  rmdir "$stage"
   echo "==> tools: windows/scripts -> $TOOLS_DIR"
   sync_tools
   rm -rf "${OUT_DIR:?}/$TAG" "${OUT_DIR:?}/$TAG.partial"
