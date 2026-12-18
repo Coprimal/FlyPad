@@ -5,12 +5,14 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>FlyPad</AssemblyName>
     <RootNamespace>FlyPad.Linux</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="GirCore.Gtk-4.0" />
     <PackageReference Include="GirCore.Adw-1" />
     <PackageReference Include="GirCore.WebKit-6.0" />
+    <PackageReference Include="Tmds.DBus.Protocol" />
   </ItemGroup>
 
   <!-- The editor page (the macOS app's) and the icon, linked from the repo, not copied into it. -->

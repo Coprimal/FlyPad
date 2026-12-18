@@ -1,5 +1,8 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+
+[assembly: SupportedOSPlatform("linux")]
 
 namespace FlyPad.Linux;
 
@@ -17,8 +20,13 @@ internal static class Program
         }
         if (args.Contains("--self-check")) return SelfCheck();
 
+#if DEBUG
+        // Phase 3 spikes: `--spike <name>` (or FLYPAD_SPIKE), and every later invocation forwards to the running primary.
+        // Task 12.5 deletes this block and the Debug/ folder.
+        return Spikes.SpikeApp.Run(SpikeName(args), args);
+#else
         // Before GTK init: the editor and the floating button need X11 (XWayland on Wayland sessions).
-        gdk_set_allowed_backends("x11");
+        AllowX11Only();
 
         var app = Adw.Application.New("com.math2it.flypad", Gio.ApplicationFlags.DefaultFlags);
         app.OnActivate += (_, _) =>
@@ -35,7 +43,19 @@ internal static class Program
             window.Present();
         };
         return app.RunWithSynchronizationContext(args);
+#endif
     }
+
+#if DEBUG
+    private static string? SpikeName(string[] args)
+    {
+        var at = Array.IndexOf(args, "--spike");
+        return at >= 0 && at + 1 < args.Length ? args[at + 1] : Environment.GetEnvironmentVariable("FLYPAD_SPIKE");
+    }
+#endif
+
+    /// <summary>Before GTK init: the editor and the floating button need X11 (XWayland on Wayland sessions).</summary>
+    internal static void AllowX11Only() => gdk_set_allowed_backends("x11");
 
     private static string Version() =>
         Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
