@@ -11,6 +11,8 @@ on:
     paths:
       - 'website/**'
       - 'appcast.xml'
+      - 'linux/update-feed.json'
+      - 'linux/update-feed.json.sig'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -39,6 +41,13 @@ jobs:
           mkdir -p _site
           cp -R website/. _site/
           cp appcast.xml _site/appcast.xml
+          # The Linux AppImage feed and its signature go out together or not at all.
+          if [ -f linux/update-feed.json ] || [ -f linux/update-feed.json.sig ]; then
+            [ -s linux/update-feed.json ] && [ -s linux/update-feed.json.sig ] || { echo "::error::linux/update-feed.json and .sig must both exist and be non-empty"; exit 1; }
+            python3 -m json.tool linux/update-feed.json >/dev/null || { echo "::error::linux/update-feed.json is not valid JSON"; exit 1; }
+            mkdir -p _site/linux
+            cp linux/update-feed.json linux/update-feed.json.sig _site/linux/
+          fi
           for f in _site/index.html _site/appcast.xml; do
             [ -f "$f" ] || { echo "::error::$f is missing"; exit 1; }
           done

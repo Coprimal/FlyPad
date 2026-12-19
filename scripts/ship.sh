@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 #
-# ship.sh - End-to-end local release, macOS + Windows in one GitHub Release: Windows build in
-#           the Windows VM -> macOS build -> sign -> notarize -> GitHub Release (draft, both
-#           platforms' assets, then Latest) -> appcast -> Homebrew cask.
+# ship.sh - End-to-end local release, macOS + Windows + Linux in one GitHub Release: Linux build
+#           started in the Linux build VMs -> Windows build in the Windows VM -> macOS build -> sign
+#           -> notarize -> GitHub Release (draft, macOS + Windows assets, then Latest) -> appcast ->
+#           Homebrew cask -> Linux packages attached + signed feed committed (last).
 #
 # Run this AFTER the version-bump commit (scripts/bump-version.sh + CHANGELOG.md) is pushed
 # to main. It chains scripts/build-and-notarize.sh, scripts/publish-release.sh,
 # scripts/publish-appcast.sh and scripts/publish-cask.sh with no interactive prompts. Before building it requires: branch
 # main, HEAD == origin/main (only pushed commits ship), gh authenticated, a public GH_REPO (Sparkle
 # and Homebrew download the release assets anonymously), a clean tree of tracked files, a non-empty
-# `## [X.Y.Z]` section in CHANGELOG.md and windows/CHANGELOG.md, <Version> in
+# `## [X.Y.Z]` section in CHANGELOG.md, windows/CHANGELOG.md and (without --no-linux) linux/CHANGELOG.md, <Version> in
 # windows/Directory.Build.props equal to MARKETING_VERSION, no existing tag vX.Y.Z (the bump
 # check), and a committed editor
 # bundle (App/EditorWeb) that a fresh `npm ci && npm run build` in editor/ reproduces exactly.
@@ -26,13 +27,31 @@
 #   - Node and npm, for the editor bundle check
 #   - the Windows VM free (windows/scripts/vm-release.sh): when it is busy this exits 75 before
 #     anything is built or published; re-run later
+#   - the Linux leg ready (scripts/linux-leg.sh preflight: the feed key and the apt key in the Keychain, the
+#     Cloudflare CLI, the live apt repo) and the Linux lock free (exit 75 otherwise, before anything is built),
+#     or --no-linux
+#
+# Linux: scripts/linux-leg.sh start builds the packages in the Linux build VMs in the background, before the Windows
+# and macOS builds. The last step, scripts/linux-leg.sh finish, attaches them to the published release, publishes the
+# .debs to apt and commits + pushes the signed feed; it comes after the appcast and the cask because
+# publish-appcast.sh refuses unless HEAD == origin/main. It never touches appcast.xml. When anything fails before
+# the tag exists, the Linux build is ended and its lock released. With --no-linux the release has no Linux
+# packages: every Linux step and check is skipped, and release/linux/vX.Y.Z.no-linux (gitignored) says so.
 #
 # Usage:
-#   scripts/ship.sh
+#   scripts/ship.sh [--no-linux]
 #   NOTARY_PROFILE=my-profile scripts/ship.sh
 #   ARCHS=arm64 GH_REPO=owner/repo scripts/ship.sh
 #
 set -euo pipefail
+
+no_linux=""
+for arg in "$@"; do
+  case "$arg" in
+    --no-linux) no_linux=1 ;;
+    *) echo "usage: scripts/ship.sh [--no-linux]" >&2; exit 64 ;;
+  esac
+done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
@@ -104,6 +123,18 @@ WIN_NOTES_BODY="$(awk -v ver="$VERSION" '
 [[ -n "$(printf '%s' "$WIN_NOTES_BODY" | tr -d '[:space:]')" ]] \
   || { echo "error: no '## [$VERSION]' section with content in windows/CHANGELOG.md - add the Windows release notes first." >&2; exit 1; }
 
+# Linux: its changelog needs the release notes too (publish-release.sh --linux reads it). Skipped with --no-linux.
+if [[ -z "$no_linux" ]]; then
+  LINUX_NOTES_BODY="$(awk -v ver="$VERSION" '
+    BEGIN { gsub(/\./, "\\.", ver) }
+    capture && /^## / { exit }
+    $0 ~ ("^## \\[" ver "\\]") { capture=1; next }
+    capture { print }
+  ' linux/CHANGELOG.md 2>/dev/null || true)"
+  [[ -n "$(printf '%s' "$LINUX_NOTES_BODY" | tr -d '[:space:]')" ]] \
+    || { echo "error: no '## [$VERSION]' section with content in linux/CHANGELOG.md - add the Linux release notes first (or pass --no-linux)." >&2; exit 1; }
+fi
+
 # Bump check - refuse before building: a re-run must never overwrite release/export/ or spend
 # a notarization on a version that is already tagged.
 TAG="v$VERSION"
@@ -137,10 +168,63 @@ echo "  Shipping FlyPad v$VERSION"
 echo "========================================"
 echo
 
+# The one EXIT handler: before the tag exists the Linux build is ended and its lock released; once the tag exists its
+# packages are kept (finish waits for them, no attach) for a later `linux/scripts/release.sh --attach`.
+linux_pending=0
+on_exit() {
+  local rc=$?
+  trap : HUP INT TERM
+  if [[ "$linux_pending" == 1 ]]; then
+    echo >&2
+    if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+      echo "==> $TAG exists: waiting for its Linux packages, to keep them (Ctrl-C leaves the build running)" >&2
+      if scripts/linux-leg.sh finish "$TAG" "$release_sha" --no-attach >&2; then
+        echo "       once $TAG is published, attach them: linux/scripts/release.sh --attach $TAG --yes" >&2
+      fi
+    else
+      scripts/linux-leg.sh abort "$TAG" >&2 \
+        || echo "warning: Linux cleanup failed: run scripts/linux-leg.sh abort $TAG" >&2
+    fi
+  fi
+  exit "$rc"
+}
+trap on_exit EXIT
+# Without these, a signal would exit with status 0 in the handler.
+trap 'exit 130' INT
+trap 'exit 143' HUP TERM
+
+# Linux first (it builds longest, in the background): when it cannot start, nothing else was built yet.
+# Exit 75 = another session holds the Linux lock, 76 = a Linux VM runs without it.
+NO_LINUX_MARKER="release/linux/$TAG.no-linux"
+if [[ -n "$no_linux" ]]; then
+  mkdir -p release/linux
+  echo "$(date '+%Y-%m-%d') shipped with scripts/ship.sh --no-linux" >"$NO_LINUX_MARKER"
+  echo "==> Linux: skipped (--no-linux)"
+else
+  echo "==> Linux: preflight"
+  scripts/linux-leg.sh preflight "$TAG" || {
+    rc=$?
+    echo "error: the Linux leg is not ready (see above): nothing was built, tagged or published." >&2
+    echo "       fix it and re-run, or pass --no-linux (exit $rc)" >&2
+    exit "$rc"
+  }
+  # Pending before it starts: a signal just as it ends must not leave the build and the lock behind. Not after a
+  # failure: start then left nothing.
+  linux_pending=1
+  scripts/linux-leg.sh start "$TAG" "$release_sha" || {
+    rc=$?
+    linux_pending=0
+    echo "error: the Linux leg did not start (see above): nothing was built, tagged or published." >&2
+    echo "       fix it and re-run, or pass --no-linux" >&2
+    exit "$rc"
+  }
+  rm -f "$NO_LINUX_MARKER" # from an earlier attempt at this version
+fi
+
 # Step 1 - Windows first, in the Windows VM, from the release commit (git archive of the sha: no
 # tag is needed). Skipped when release/windows/X.Y.Z already passes `check` for this sha. Exit 75 =
 # VM busy: nothing was built or published, so just re-run later.
-echo "==> Step 1/5: Windows build (Windows VM)"
+echo "==> Step 1/6: Windows build (Windows VM)"
 if "$WIN_VM" check "$VERSION" --sha "$release_sha" "$WIN_DIR" >/dev/null 2>&1; then
   echo "    $WIN_DIR already holds the Windows build of $release_sha"
 else
@@ -161,7 +245,7 @@ else
 fi
 
 # Step 2 - Build, sign, notarize, DMG (Keychain prompt -> Always Allow)
-echo "==> Step 2/5: macOS build + notarize"
+echo "==> Step 2/6: macOS build + notarize"
 scripts/build-and-notarize.sh
 
 if [[ "$(git rev-parse HEAD)" != "$release_sha" || -n "$(git status --porcelain --untracked-files=no)" ]]; then
@@ -170,24 +254,60 @@ if [[ "$(git rev-parse HEAD)" != "$release_sha" || -n "$(git status --porcelain 
 fi
 
 # Step 3 - Tag + draft GitHub Release (zip, DMG and the Windows packages uploaded), then Latest
-echo "==> Step 3/5: tag + GitHub Release"
-scripts/publish-release.sh --yes --windows "$WIN_DIR" "$ZIP"
+echo "==> Step 3/6: tag + GitHub Release"
+publish_args=(--yes --windows "$WIN_DIR")
+[[ -n "$no_linux" ]] || publish_args+=(--linux)
+scripts/publish-release.sh "${publish_args[@]}" "$ZIP"
 
 # Step 4 - Generate + commit + push the appcast
-echo "==> Step 4/5: appcast"
+echo "==> Step 4/6: appcast"
 scripts/publish-appcast.sh "$ZIP"
 
 # Step 5 - Homebrew cask in the tap (re-runnable on its own if it fails)
-echo "==> Step 5/5: Homebrew cask"
+echo "==> Step 5/6: Homebrew cask"
 scripts/publish-cask.sh "$VERSION" \
   || { echo "error: the release and appcast are out, but the cask was not updated." >&2
-       echo "       fix the cause, then run: scripts/publish-cask.sh $VERSION" >&2; exit 1; }
+       echo "       fix the cause, then run: scripts/publish-cask.sh $VERSION" >&2
+       [[ -n "$no_linux" ]] || echo "       and attach Linux: linux/scripts/release.sh --attach $TAG --yes" >&2
+       exit 1; }
+
+# Step 6 - Finish the Linux leg, the very last step: publish-appcast.sh needs HEAD == origin/main and finish commits and
+# pushes the signed feed. Waits for the packages, attaches them to the release, publishes apt, releases the lock.
+linux_rc=0
+if [[ -n "$no_linux" ]]; then
+  echo "==> Step 6/6: Linux (skipped: --no-linux)"
+  linux_line="Linux: skipped (--no-linux)"
+else
+  echo "==> Step 6/6: Linux (packages from the Linux build VMs + signed feed)"
+  leg_out="$(mktemp)"
+  scripts/linux-leg.sh finish "$TAG" "$release_sha" | tee "$leg_out" || linux_rc=$?
+  # 0, 1 and 2: the build has ended and finish released the lock. Any other code: on_exit does it.
+  case "$linux_rc" in 0|1|2) linux_pending=0 ;; esac
+  if [[ "$linux_rc" == 0 ]]; then
+    linux_line="$(grep '^Linux: ' "$leg_out" | tail -n 1 || true)"
+  else
+    linux_line="Linux: not attached (see the error above)"
+  fi
+  rm -f "$leg_out"
+fi
 
 echo
+if [[ "$linux_rc" != 0 ]]; then
+  echo "error: the Linux step failed: the release, appcast and cask are done; $linux_line" >&2
+  if [[ "$linux_rc" == 1 ]]; then
+    echo "       build and attach: scripts/linux-leg.sh start $TAG $TAG && scripts/linux-leg.sh finish $TAG $TAG" >&2
+    echo "       or leave Linux to the next version: echo \"\$(date +%F) <reason>\" >$NO_LINUX_MARKER" >&2
+  else
+    echo "       finish Linux by re-running: linux/scripts/release.sh --attach $TAG --yes" >&2
+  fi
+  exit 1
+fi
+
 echo "========================================"
 echo "  FlyPad v$VERSION shipped!"
 echo "  GitHub : https://github.com/$GH_REPO/releases/tag/v$VERSION"
 echo "  Windows: $(find "$WIN_DIR" -maxdepth 1 -type f ! -name built-from.txt -exec basename {} \; | sort | tr '\n' ' ')"
+echo "  $linux_line"
 echo "  Appcast: https://flypad.coprimal.dev/appcast.xml (after the pages.yml run)"
 echo "  Brew   : brew install --cask coprimal/tap/flypad"
 echo "========================================"
