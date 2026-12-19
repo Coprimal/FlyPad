@@ -83,9 +83,9 @@ public enum UpdateDownloadCheck
 /// </summary>
 public static class UpdateFeed
 {
-    /// <summary>The base64 Ed25519 public key of the release feed (private key: the release Mac's Keychain). Empty until
-    /// the key is created (plan task 13.2): an empty key means the updater is off.</summary>
-    public const string ProductionPublicKey = "";
+    /// <summary>The base64 Ed25519 public key of the release feed (private key: the release Mac's Keychain). An empty
+    /// key means the updater is off.</summary>
+    public const string ProductionPublicKey = "RB4WG6Ovd9QpRv0xf5Bk4LvnFcsdNq1oVp5VgOubcR0=";
 
     /// <summary>Where the signed feed is; its signature is this URL plus <c>.sig</c>.</summary>
     public const string ProductionFeedUrl = "https://flypad.coprimal.dev/linux/update-feed.json";
