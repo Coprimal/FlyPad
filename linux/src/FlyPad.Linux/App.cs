@@ -3,11 +3,15 @@
 using FlyPad.Core;
 using FlyPad.Core.Bridge;
 using FlyPad.Core.Documents;
+using FlyPad.Linux.Core.Cli;
+using FlyPad.Linux.Core.Desktop;
 using FlyPad.Linux.Documents;
 using FlyPad.Linux.Editor;
 using FlyPad.Linux.Float;
 using FlyPad.Linux.Panel;
+using FlyPad.Linux.Platform;
 using FlyPad.Linux.Services;
+using FlyPad.Linux.Settings;
 using FlyPad.Linux.Windowing;
 
 namespace FlyPad.Linux;
@@ -23,6 +27,11 @@ internal sealed class App
     private PanelWindow? _panel;
     private FloatingButtonWindow? _button;
     private PanelController? _controller;
+    private ThemeService? _theme;
+    private GlobalShortcuts? _shortcuts;
+    private TrayIcon? _tray;
+    private SettingsPage? _settingsPage;
+    private LaunchTarget? _target;
     private bool _started;
     /// <summary>The panel's first frame was painted and the editor load started (ends a <see cref="WhenShownAsync"/> wait).</summary>
     private TaskCompletionSource _painted = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -68,6 +77,7 @@ internal sealed class App
             if (!_started) _options = DebugOptions.Parse(args);
 #endif
             Start();
+            ApplyRequest(LaunchRequest.Parse(args, commandLine.GetCwd() ?? Environment.CurrentDirectory));
 #if DEBUG
             if (DebugHooks.Batch(args) is { } batch)
             {
@@ -113,7 +123,15 @@ internal sealed class App
         Directory.CreateDirectory(dataDirectory);
         var sessions = new SessionStore(dataDirectory);
         _settings = new SettingsService(Path.Combine(dataDirectory, "settings.json"));
-        _documents = new DocumentsController(_host, _settings, sessions) { PageTheme = PageTheme };
+        // Only the main instance gets here (a second process forwards its command line and exits): it writes the launcher entry
+        // the portal needs, off the UI thread; the portal calls wait for it.
+        _target = DesktopRegistration.Detect();
+        var target = _target;
+        _ = Task.Run(() => DesktopRegistration.Prepare(target));
+        // Before the windows: the color scheme is in force when they are first drawn.
+        _theme = new ThemeService(_settings);
+        _documents = new DocumentsController(_host, _settings, sessions) { PageTheme = _theme.PageTheme };
+        _theme.Changed += _documents.ThemeChanged;
         _host.Bridge.Escape += () => _controller!.Hide();
         _host.Bridge.OpenLink += ShellActions.OpenLink;
         _host.Bridge.Copy += ShellActions.CopyText;
@@ -124,9 +142,107 @@ internal sealed class App
         // panel is hidden.
         _app.Hold();
         CreateFloat();
+        CreateShortcuts();
+        CreateSettings();
+        StartTray();
+        SyncLaunchAtLogin();
 #if DEBUG
         if (_options.OpenPanel) _controller!.Show();
 #endif
+    }
+
+    /// <summary>What a command line asks of the running app (the first start's own arguments, or a forwarded second start's).</summary>
+    private void ApplyRequest(LaunchRequest request)
+    {
+        if (request.IsEmpty) return;
+        Log.Event("launch request", ("toggle", request.Toggle), ("show", request.Show), ("newTab", request.NewTab), ("paths", request.Paths.Count));
+        if (request.Toggle) _controller!.Toggle();
+        else if (request.Show || request.NewTab || request.Paths.Count > 0) _controller!.Show();
+        if (request.NewTab) _documents!.NewTab();
+        if (request.Paths.Count > 0) _documents!.Open(request.Paths);
+    }
+
+    private void CreateSettings()
+    {
+        var context = new SettingsContext(_shortcuts, _controller!.BeginBusy, _target, UpdatesEnabled, CheckForUpdates);
+        _settingsPage = new SettingsPage(_root!.SettingsSlot, _settings!, context);
+    }
+
+    /// <summary>Phase 9 replaces these two with the updater's: until then the build has no update key.</summary>
+    private static bool UpdatesEnabled() => false;
+
+    private static void CheckForUpdates()
+    {
+    }
+
+    /// <summary>The global hotkey. Each system service is independent: one that cannot start leaves the others running.</summary>
+    private void CreateShortcuts()
+    {
+#if DEBUG
+        if (_options.NoHotkey) return;
+#endif
+        var shortcuts = new GlobalShortcuts();
+        shortcuts.Pressed += () => _controller!.Toggle();
+        _shortcuts = shortcuts;
+        // Settings changes the hotkey only through the portal's own editor; the saved one is what binds at each start.
+        _ = shortcuts.ApplyAsync(_settings!.Current.Hotkey);
+    }
+
+    private void StartTray()
+    {
+        try
+        {
+            var logo = TrayIcon.LoadLogo(Path.Combine(AppContext.BaseDirectory, "logo_256.png"));
+            var tray = new TrayIcon(new TrayActions(
+                TogglePanel: () => _controller!.Toggle(),
+                NewTab: () =>
+                {
+                    _controller!.Show();
+                    _documents!.NewTab();
+                },
+                OpenSettings: OpenSettings,
+                CheckForUpdates: CheckForUpdates,
+                Quit: Quit), logo);
+            tray.SetUpdatesEnabled(UpdatesEnabled());
+            tray.Start();
+            _tray = tray;
+        }
+        catch (Exception error)
+        {
+            Log.Event("tray not started", ("error", error.GetType().Name));
+        }
+    }
+
+    /// <summary>
+    /// Brings the saved "Launch at login" and the autostart file together: an entry this app wrote that points elsewhere now (the
+    /// AppImage moved) is written again; the setting follows the file, which the desktop's own settings can change.
+    /// </summary>
+    private void SyncLaunchAtLogin()
+    {
+        var target = _target;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (target is not null && LaunchAtLogin.RewriteIfStale(target)) Log.Event("autostart entry rewritten");
+                var on = LaunchAtLogin.IsEnabled();
+                Ui.Post(() =>
+                {
+                    if (_settings!.Current.LaunchAtLogin != on) _settings.Update(settings => settings with { LaunchAtLogin = on });
+                });
+            }
+            catch (Exception error)
+            {
+                Log.Event("autostart sync failed", ("error", error.GetType().Name));
+            }
+        });
+    }
+
+    /// <summary>Shows the panel on the Settings tab (the tray's Settings…, the More menu, DEBUGCMD <c>settings</c>).</summary>
+    public void OpenSettings()
+    {
+        _controller!.Show();
+        _documents!.OpenSettings();
     }
 
     private string DataDirectory()
@@ -140,13 +256,11 @@ internal sealed class App
         return Path.Combine(home, "FlyPad");
     }
 
-    /// <summary>The page follows the color scheme libadwaita shows (the card around it does too).</summary>
-    private static EditorTheme PageTheme() => Adw.StyleManager.GetDefault().GetDark() ? EditorTheme.Dark : EditorTheme.Light;
-
     private void Shutdown()
     {
         try
         {
+            _shortcuts?.Stop();
             _documents?.Store.SaveNow();
             // Settings are written on the thread pool: wait for the queued writes (the last drop or resize).
             _settings?.WhenWritten().Wait(TimeSpan.FromSeconds(2));
@@ -182,7 +296,7 @@ internal sealed class App
             _controller.Show();
             _documents!.Open(paths);
         };
-        _root = new PanelRoot(panel, _controller, _documents!, _settings!, _host);
+        _root = new PanelRoot(panel, _controller, _documents!, _settings!, _host, OpenSettings, Quit);
         // The panel is on screen with the placeholder when Shown is raised: the editor loads after, never in the click.
         _controller.Shown += OnPanelShown;
         _controller.Hidden += OnPanelHidden;

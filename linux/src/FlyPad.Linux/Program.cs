@@ -39,7 +39,7 @@ internal static class Program
     /// <summary>Before GTK init: the editor and the floating button need X11 (XWayland on Wayland sessions).</summary>
     internal static void AllowX11Only() => gdk_set_allowed_backends("x11");
 
-    private static string Version() =>
+    internal static string Version() =>
         Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
         ?? "unknown";
 

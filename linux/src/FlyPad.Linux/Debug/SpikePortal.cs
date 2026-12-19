@@ -26,24 +26,9 @@ internal static class SpikePortal
         {
             var connection = await DBus.SessionAsync().ConfigureAwait(false);
             Log.Line($"portal session bus connected unique={connection.UniqueName}");
-            try
-            {
-                await DBus.CallAsync((ref MessageWriter writer) =>
-                {
-                    writer.WriteMethodCallHeader(Portal.Service, Path, "org.freedesktop.host.portal.Registry", "Register", "sa{sv}", MessageFlags.None);
-                    writer.WriteString(AppId);
-                    writer.WriteDictionary(new Dictionary<string, VariantValue>());
-                }).WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
-                Log.Line($"portal Register ok app_id={AppId}");
-            }
-            catch (Exception e)
-            {
-                Log.Line($"portal Register failed: {e.GetBaseException().Message}");
-            }
-            finally
-            {
-                DBus.PortalRegistrationEnded();
-            }
+            DBus.MarkDesktopPrepared();
+            await Portal.EnsureRegisteredAsync(connection, CancellationToken.None).ConfigureAwait(false);
+            Log.Line("portal registration step done");
 
             await ReportVersionAsync(connection).ConfigureAwait(false);
             var owner = await NameOwnerAsync(connection, Portal.Service).ConfigureAwait(false);
@@ -81,7 +66,7 @@ internal static class SpikePortal
                     ["handle_token"] = VariantValue.String(token),
                     ["session_handle_token"] = VariantValue.String(Portal.NewToken()),
                 });
-            }, CancellationToken.None).ConfigureAwait(false);
+            }, null, CancellationToken.None).ConfigureAwait(false);
             if (code != 0 || !results.TryGetValue("session_handle", out var handle))
             {
                 Log.Line($"portal CreateSession failed response={code}");
@@ -106,7 +91,7 @@ internal static class SpikePortal
                 writer.WriteArrayEnd(array);
                 writer.WriteString("");
                 writer.WriteDictionary(new Dictionary<string, VariantValue> { ["handle_token"] = VariantValue.String(token) });
-            }, CancellationToken.None).ConfigureAwait(false);
+            }, null, CancellationToken.None).ConfigureAwait(false);
             var bound = Describe(bindResults);
             Log.Line(bindCode == 0
                 ? $"shortcuts bound response=0 ms={Environment.TickCount64 - started} {bound}"

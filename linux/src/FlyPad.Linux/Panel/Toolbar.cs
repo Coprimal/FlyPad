@@ -21,12 +21,16 @@ internal sealed class Toolbar
     private readonly Gtk.Button _wrap = Gtk.Button.NewFromIconName("view-wrapped-symbolic");
     private readonly Gtk.MenuButton _more = Gtk.MenuButton.New();
     private readonly Gtk.PopoverMenu _morePopover;
+    private readonly Gio.Menu _appSection = Gio.Menu.New();
     private Guid? _moreFor;
+    private bool _moreEmpty;
     private IReadOnlyList<TabMenuEntry> _moreEntries = [];
     private int _tocLoad;
     private readonly List<(Gtk.Button Button, GObject.SignalHandler<Gtk.Button> Handler)> _tocRows = [];
 
-    public Toolbar(DocumentsController docs, TabMenu menu, Func<IDisposable> beginBusy)
+    /// <param name="openSettings">The More menu's "Settings…" (also how to reach Settings with no tray).</param>
+    /// <param name="quit">The More menu's "Quit FlyPad" (App.Quit, which flushes).</param>
+    public Toolbar(DocumentsController docs, TabMenu menu, Func<IDisposable> beginBusy, Action openSettings, Action quit)
     {
         _docs = docs;
         _menu = menu;
@@ -70,6 +74,13 @@ internal sealed class Toolbar
         // The button's own SetMenuModel would replace this popover (and its busy tracking): the model goes on the popover.
         _morePopover = Gtk.PopoverMenu.NewFromModel(null);
         Busy.Track(_morePopover, _beginBusy);
+        // The app section (Settings…, Quit FlyPad) is always in the menu, so a run with no tray can still reach both.
+        var appActions = Gio.SimpleActionGroup.New();
+        AddAppAction(appActions, "settings", openSettings);
+        AddAppAction(appActions, "quit", quit);
+        _morePopover.InsertActionGroup("fp", appActions);
+        _appSection.Append("Settings\u2026", "fp.settings");
+        _appSection.Append("Quit FlyPad", "fp.quit");
         _more.SetPopover(_morePopover);
         Widget.Append(_more);
     }
@@ -126,17 +137,32 @@ internal sealed class Toolbar
     /// <summary>The More menu is the active tab's menu; its model is rebuilt only when the entries or the tab changed.</summary>
     private void UpdateMore(Document? document)
     {
-        _more.SetVisible(document is not null);
         if (document is null)
         {
             _moreFor = null;
+            _moreEntries = [];
+            if (_moreEmpty) return;
+            _moreEmpty = true;
+            var empty = Gio.Menu.New();
+            empty.AppendSection(null, _appSection);
+            _morePopover.SetMenuModel(empty);
             return;
         }
         var entries = _menu.Entries(document);
-        if (_moreFor == document.Id && entries.SequenceEqual(_moreEntries)) return;
+        if (!_moreEmpty && _moreFor == document.Id && entries.SequenceEqual(_moreEntries)) return;
+        _moreEmpty = false;
         _moreFor = document.Id;
         _moreEntries = entries;
-        _morePopover.SetMenuModel(TabMenu.Build(document, entries));
+        var model = TabMenu.Build(document, entries);
+        model.AppendSection(null, _appSection);
+        _morePopover.SetMenuModel(model);
+    }
+
+    private static void AddAppAction(Gio.SimpleActionGroup group, string name, Action run)
+    {
+        var action = Gio.SimpleAction.New(name, null);
+        action.OnActivate += (_, _) => Busy.Safe($"menu {name}", run);
+        group.AddAction(action);
     }
 
     // ---- Table of contents -------------------------------------------------------------------------------------

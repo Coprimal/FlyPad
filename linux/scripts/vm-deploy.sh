@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copies a FlyPad Linux build into the Linux test VM's ~/Downloads, and optionally launches it.
 #
-#   vm-deploy.sh <publish|dir|.AppImage|.deb> --name <name> [--launch] [--env K=V]...
+#   vm-deploy.sh <publish|dir|.AppImage|.deb> --name <name> [--launch [--launcher]] [--env K=V]...
 #
 # <publish> is the last arm64 publish folder ($OUT/publish/linux-arm64); <dir> is any publish folder holding
 # the FlyPad executable. The build is zipped on the Mac, copied in with vmpal cp and unzipped into
@@ -9,7 +9,8 @@
 # flypad-* are stopped. --launch runs a folder or an AppImage in the user session as the transient unit
 # flypad-<name> (systemd-run --user, KillMode=process so an in-app relaunch outlives the unit, as it does in
 # GNOME's app scope) and prints its journal. --env K=V (repeatable) sets an environment variable of the
-# unit, for Debug options. A .deb is only copied: installing it needs root (by hand in the VM).
+# unit, for Debug options. --launcher (with --launch) names the unit app-gnome-com.math2it.flypad-1, as GNOME's launcher
+# does, so the GlobalShortcuts portal accepts the app id (Registry.Register; spikes/decisions.md S3). A .deb is only copied: installing it needs root (by hand in the VM).
 #
 # The VM id comes from the registry linux-vms.conf, line test= (FLYPAD_LINUX_VMS_CONF overrides its path).
 # The script takes the Linux lock (vmlock.sh acquire + switch, which stops a build VM this session started)
@@ -26,7 +27,7 @@ VMPAL_MACHINE='/Applications/VMPal.app/Contents/Helpers/VMPalMachine.app/Content
 APP_EXE=FlyPad
 
 usage() {
-  echo "usage: FLYPAD_SESSION=<session> vm-deploy.sh <publish|dir|.AppImage|.deb> --name <name> [--launch] [--env K=V]..." >&2
+  echo "usage: FLYPAD_SESSION=<session> vm-deploy.sh <publish|dir|.AppImage|.deb> --name <name> [--launch [--launcher]] [--env K=V]..." >&2
   exit 2
 }
 
@@ -56,10 +57,12 @@ vm_user() {
 INPUT=""
 NAME=""
 LAUNCH=0
+LAUNCHER=0
 ENVS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --launch) LAUNCH=1 ;;
+    --launcher) LAUNCHER=1 ;;
     --name)
       [[ $# -ge 2 ]] || usage
       NAME="$2"
@@ -103,6 +106,7 @@ BASE="$(basename "$INPUT")"
 ZIP_NAME="flypad-$NAME.zip"
 DEST="Downloads/flypad-$NAME"
 UNIT="flypad-$NAME"
+[[ $LAUNCHER -eq 0 ]] || UNIT="app-gnome-com.math2it.flypad-1"
 if [[ $KIND == dir ]]; then
   APP="$DEST/$BASE/$APP_EXE"
 else
@@ -149,7 +153,7 @@ trap 'rm -rf -- "$TMP"' EXIT
 
 # Stop the previous runs before their files go, then delete older flypad-* zips and folders. No rm in
 # the VM: find -depth -delete removes each folder's content first.
-vm_user "systemctl --user stop 'flypad-*' >/dev/null 2>&1 || true
+vm_user "systemctl --user stop 'flypad-*' 'app-*-com.math2it.flypad-*' >/dev/null 2>&1 || true
 mkdir -p Downloads
 echo \"~/Downloads before cleanup: \$(du -sh Downloads | cut -f1)\"
 find Downloads -mindepth 1 -maxdepth 1 -name 'flypad-*' -printf 'deleting ~/%p\n'

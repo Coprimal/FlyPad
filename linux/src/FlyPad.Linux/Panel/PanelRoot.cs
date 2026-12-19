@@ -28,7 +28,8 @@ internal sealed class PanelRoot
     private Gdk.FrameClock? _paintClock;
     private GObject.SignalHandler<Gdk.FrameClock>? _paintHandler;
 
-    public PanelRoot(PanelWindow panel, PanelController controller, DocumentsController docs, SettingsService settings, EditorHost host)
+    public PanelRoot(PanelWindow panel, PanelController controller, DocumentsController docs, SettingsService settings, EditorHost host,
+        Action openSettings, Action quit)
     {
         _panel = panel;
         _controller = controller;
@@ -41,7 +42,7 @@ internal sealed class PanelRoot
 
         var menu = new TabMenu(docs, beginBusy);
         Tabs = new TabBar(panel.TabRow, docs, controller, settings, menu);
-        Toolbar = new Toolbar(docs, menu, beginBusy);
+        Toolbar = new Toolbar(docs, menu, beginBusy, openSettings, quit);
         _ = new Shortcuts(panel, docs, controller);
         AttachDrops();
 
@@ -61,7 +62,7 @@ internal sealed class PanelRoot
         _message.SetWrap(true);
         _messageCard.Append(_message);
         _messageCard.SetVisible(false);
-        // Phase 8's Settings page goes here.
+        // The Settings page (Settings/SettingsPage.cs) is built into this slot by the App.
         SettingsSlot = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
         SettingsSlot.AddCssClass("fp-surface");
         SettingsSlot.SetFocusable(true);
@@ -122,7 +123,7 @@ internal sealed class PanelRoot
 
     public Toolbar Toolbar { get; }
 
-    /// <summary>Phase 8 puts the Settings page here; it shows while the Settings tab is active.</summary>
+    /// <summary>The Settings page lives here; it shows while the Settings tab is active.</summary>
     public Gtk.Box SettingsSlot { get; }
 
     /// <summary>Renders the tab row, the toolbar and the card from the documents' state. Cheap when nothing changed.</summary>
