@@ -79,7 +79,7 @@
         <section>
           <h2>What the app sends over the network</h2>
           <ul class="list">
-            <li><strong>Update checks.</strong> On a Mac, FlyPad fetches its update feed (<code>appcast.xml</code>) from this site, on GitHub Pages, and downloads updates from GitHub Releases. On Windows, it reads the GitHub Releases of Coprimal/FlyPad and downloads updates from there. You can turn automatic checks off in Settings.</li>
+            <li><strong>Update checks.</strong> On a Mac, FlyPad fetches its update feed (<code>appcast.xml</code>) from this site, on GitHub Pages, and downloads updates from GitHub Releases. On Windows, it reads the GitHub Releases of Coprimal/FlyPad and downloads updates from there. On Linux, the AppImage fetches <code>https://flypad.coprimal.dev/linux/update-feed.json</code> and its <code>.sig</code> signature file from this site, and downloads the new AppImage from GitHub Releases when you accept; the .deb version updates through the apt repository at <code>apt.coprimal.dev</code>. You can turn automatic checks off in Settings (the AppImage check only: the .deb is updated by apt).</li>
             <li><strong>Links you open.</strong> A link you click in the editor opens in your default browser.</li>
             <li><strong>Nothing else.</strong> No account, no usage, crash or install reporting. The editor loads no remote content: images from the web in a Markdown file are not fetched.</li>
           </ul>
@@ -88,10 +88,10 @@
         <section>
           <h2>What stays on your computer</h2>
           <ul class="list">
-            <li>Untitled tabs and the list of open tabs are kept in <code>~/Library/Application Support/FlyPad</code> on a Mac and in <code>%APPDATA%\FlyPad</code> on Windows. On Windows the editor's web view also keeps its own cache in <code>%LOCALAPPDATA%\FlyPadData</code>.</li>
+            <li>Untitled tabs and the list of open tabs are kept in the app's data folder on your computer: <code>~/Library/Application Support/FlyPad</code> on a Mac and <code>%APPDATA%\FlyPad</code> on Windows, <code>~/.local/share/FlyPad</code> on Linux (<code>$XDG_DATA_HOME/FlyPad</code> when that is set). On Windows the editor's web view also keeps its own cache in <code>%LOCALAPPDATA%\FlyPadData</code>.</li>
             <li>Files you open are read and saved in place; FlyPad keeps no copy of them.</li>
             <li>Closing an untitled tab that has text moves its file to the Trash (the Recycle Bin on Windows).</li>
-            <li>Settings are kept in the app's preferences on a Mac and in <code>settings.json</code> in the same Windows folder.</li>
+            <li>Settings are kept in the app's preferences on a Mac and in <code>settings.json</code> in the same data folder on Windows and Linux.</li>
           </ul>
         </section>
 
