@@ -1,0 +1,18 @@
+{
+  "version": "0.3.0",
+  "build": 4,
+  "pub_date": "2026-12-19T15:29:28Z",
+  "notes_url": "https://github.com/Coprimal/FlyPad/releases/tag/v0.3.0",
+  "assets": {
+    "x86_64": {
+      "url": "https://github.com/Coprimal/FlyPad/releases/download/v0.3.0/FlyPad-0.3.0-x86_64.AppImage",
+      "sha256": "78d6be67f156273542c1eb5aabbfbe01a25099bf76537237c247d384b92a9e26",
+      "size": 38885880
+    },
+    "aarch64": {
+      "url": "https://github.com/Coprimal/FlyPad/releases/download/v0.3.0/FlyPad-0.3.0-aarch64.AppImage",
+      "sha256": "638be731018dd1859d44ca43a468ca518b36304ae0b7e058e85d74ed6f3819bf",
+      "size": 36743688
+    }
+  }
+}
