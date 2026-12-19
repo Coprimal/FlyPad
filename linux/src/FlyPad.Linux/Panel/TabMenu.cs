@@ -57,8 +57,18 @@ internal sealed class TabMenu
 
     public static Gio.Menu Build(Document document, IReadOnlyList<TabMenuEntry> entries)
     {
-        var target = DocumentsController.TabId(document.Id);
         var menu = Gio.Menu.New();
+        Fill(menu, DocumentsController.TabId(document.Id), entries);
+        return menu;
+    }
+
+    /// <summary>The target of the toolbar's More menu: whichever tab is active when the item is chosen. That menu keeps one model
+    /// that changes only with its entries; rebuilding it for every tab switch kept memory for each one (soak, task 12.3).</summary>
+    public const string ActiveTab = "active";
+
+    /// <summary>Appends the entries' sections to <paramref name="menu"/>, their actions aimed at <paramref name="target"/> (a tab id or <see cref="ActiveTab"/>).</summary>
+    public static void Fill(Gio.Menu menu, string target, IReadOnlyList<TabMenuEntry> entries)
+    {
         var section = Gio.Menu.New();
         void Flush()
         {
@@ -78,7 +88,6 @@ internal sealed class TabMenu
             section.AppendItem(item);
         }
         Flush();
-        return menu;
     }
 
     /// <summary>Opens the context menu for <paramref name="document"/> at (<paramref name="x"/>, <paramref name="y"/>) in <paramref name="anchor"/>.</summary>
@@ -122,7 +131,9 @@ internal sealed class TabMenu
         var simple = Gio.SimpleAction.New(Name(action), GLib.VariantType.New("s"));
         simple.OnActivate += (_, args) => Busy.Safe("tab menu action", () =>
         {
-            if (args.Parameter?.GetString(out nuint _) is { } text && Guid.TryParse(text, out var id)) run(id);
+            if (args.Parameter?.GetString(out nuint _) is not { } text) return;
+            if (text == ActiveTab && _docs.Store.ActiveId is { } active) run(active);
+            else if (Guid.TryParse(text, out var id)) run(id);
         });
         _actions.AddAction(simple);
     }

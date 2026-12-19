@@ -27,6 +27,7 @@ internal sealed class PanelRoot
     private bool _settingsShown;
     private Gdk.FrameClock? _paintClock;
     private GObject.SignalHandler<Gdk.FrameClock>? _paintHandler;
+    private int? _paintGeneration;
 
     public PanelRoot(PanelWindow panel, PanelController controller, DocumentsController docs, SettingsService settings, EditorHost host,
         Action openSettings, Action quit)
@@ -196,29 +197,27 @@ internal sealed class PanelRoot
         _spinner.Stop();
     }
 
-    /// <summary>The placeholder was shown in this frame: tell the documents when it is painted (one after-paint, no tick callback).</summary>
+    /// <summary>The placeholder was shown in this frame: tell the documents when it is painted. One after-paint handler stays
+    /// connected to the window's frame clock for good and takes the generation waiting for a paint: connecting a new handler
+    /// for every tab switch and disconnecting it in its own callback kept memory for each one (soak, task 12.3).</summary>
     private void StampPaint(int generation)
     {
-        ClearPaintHandler();
         var clock = _panel.Window.GetFrameClock();
         if (clock is null) return;
-        GObject.SignalHandler<Gdk.FrameClock>? handler = null;
-        handler = (_, _) =>
+        if (!ReferenceEquals(_paintClock, clock))
         {
-            clock.OnAfterPaint -= handler;
-            _paintHandler = null;
-            _paintClock = null;
-            _docs.PlaceholderDidAppear(generation);
-        };
-        _paintClock = clock;
-        _paintHandler = handler;
-        clock.OnAfterPaint += handler;
+            if (_paintClock is not null && _paintHandler is not null) _paintClock.OnAfterPaint -= _paintHandler;
+            _paintHandler = (_, _) =>
+            {
+                if (_paintGeneration is not { } waiting) return;
+                _paintGeneration = null;
+                _docs.PlaceholderDidAppear(waiting);
+            };
+            _paintClock = clock;
+            clock.OnAfterPaint += _paintHandler;
+        }
+        _paintGeneration = generation;
     }
 
-    private void ClearPaintHandler()
-    {
-        if (_paintClock is not null && _paintHandler is not null) _paintClock.OnAfterPaint -= _paintHandler;
-        _paintClock = null;
-        _paintHandler = null;
-    }
+    private void ClearPaintHandler() => _paintGeneration = null;
 }

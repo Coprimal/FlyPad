@@ -295,9 +295,6 @@ internal static unsafe class X11
     private static extern nint XDefaultRootWindow(nint display);
 
     [DllImport(Lib, ExactSpelling = true)]
-    public static extern int XDefaultScreen(nint display);
-
-    [DllImport(Lib, ExactSpelling = true)]
     private static extern nint XInternAtom(nint display, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int onlyIfExists);
 
     [DllImport(Lib, ExactSpelling = true)]
@@ -349,9 +346,6 @@ internal static unsafe class X11
     public static extern int XWithdrawWindow(nint display, nint window, int screen);
 
     [DllImport(Lib, ExactSpelling = true)]
-    public static extern int XResizeWindow(nint display, nint window, uint width, uint height);
-
-    [DllImport(Lib, ExactSpelling = true)]
     public static extern int XMoveWindow(nint display, nint window, int x, int y);
 
     [DllImport(Lib, ExactSpelling = true)]
@@ -359,10 +353,4 @@ internal static unsafe class X11
 
     [DllImport(Lib, ExactSpelling = true)]
     public static extern nint XResourceManagerString(nint display);
-
-    [DllImport(Lib, ExactSpelling = true)]
-    public static extern int XDisplayWidth(nint display, int screen);
-
-    [DllImport(Lib, ExactSpelling = true)]
-    public static extern int XDisplayHeight(nint display, int screen);
 }

@@ -24,4 +24,12 @@ public static class SaveNaming
     /// <summary>The dialog only checked the typed name: when adding the extension changed the path and that file exists, it must be confirmed.</summary>
     public static bool NeedsOverwriteConfirm(string chosen, string final, bool finalExists) =>
         finalExists && !string.Equals(chosen, final, StringComparison.Ordinal);
+
+    /// <summary>How many characters (code points, as Gtk.Entry counts them) of a tab title the rename field selects: the name without its extension ("notes.md" gives 5).</summary>
+    public static int RenameSelectionLength(string title)
+    {
+        var dot = title.LastIndexOf('.');
+        var end = dot > 0 && dot < title.Length - 1 ? dot : title.Length;
+        return title[..end].EnumerateRunes().Count();
+    }
 }

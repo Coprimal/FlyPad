@@ -117,4 +117,18 @@ public class PanelLogicTests
     [InlineData(null, true, false)]
     public void WrapIsDisabledInWysiwygAndSettings(EditorMode? mode, bool settings, bool expected) =>
         Assert.Equal(expected, PanelText.WrapEnabled(mode, settings));
+
+    [Theory]
+    [InlineData("notes.md", 5)]
+    [InlineData("Untitled 1", 10)]
+    [InlineData(".hidden", 7)]
+    [InlineData("a.b.txt", 3)]
+    [InlineData("end.", 4)]
+    [InlineData("", 0)]
+    [InlineData(".gitignore", 10)]
+    [InlineData("\U0001F600a.md", 2)]
+    [InlineData("a.\U0001F600md", 1)]
+    [InlineData("\U0001F600\U0001F600", 2)]
+    public void RenameSelectsTheNameWithoutItsExtension(string title, int expected) =>
+        Assert.Equal(expected, SaveNaming.RenameSelectionLength(title));
 }

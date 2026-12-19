@@ -97,6 +97,7 @@ internal sealed class PanelController
     public void Show()
     {
         if (IsShown) return;
+        Displays.Revalidate();
         PanelAnchor anchor = Anchor();
         _panel.Present(EdgeSnap.PanelFrame(SavedSize(), anchor.Button, anchor.Edge, anchor.Work));
         Log.Event("panel presented");
@@ -181,7 +182,7 @@ internal sealed class PanelController
     private void OnDisplaysChanged()
     {
         _button.Refresh();
-        if (IsShown && !_dragWithPanel) PlaceAnchored();
+        if (IsShown && !_dragWithPanel && !_moved) PlaceAnchored();
     }
 
     // ---- Placement ---------------------------------------------------------------------------------------------

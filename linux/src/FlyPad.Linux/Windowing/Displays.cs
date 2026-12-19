@@ -100,10 +100,13 @@ internal static class Displays
         _watching = true;
         try
         {
+            LogDesktop("start");
+            _signature = Signature();
             var monitors = Gdk.Display.GetDefault()?.GetMonitors();
             if (monitors is null) return;
             monitors.OnItemsChanged += (_, _) =>
             {
+                LogDesktop("items-changed");
                 Hook(monitors);
                 Raise();
             };
@@ -122,9 +125,65 @@ internal static class Displays
         for (uint i = 0; i < monitors.GetNItems(); i++)
         {
             if (monitors.GetObject(i) is not Gdk.Monitor monitor || !Hooked.Add(monitor.Handle.DangerousGetHandle())) continue;
-            monitor.OnInvalidate += (_, _) => Raise();
+            monitor.OnInvalidate += (_, _) =>
+            {
+                LogDesktop("invalidate");
+                Raise();
+            };
+            // GDK updates a monitor's geometry and scale in place on a mode or scale change, with no invalidate.
+            monitor.OnNotify += (_, args) =>
+            {
+                if (args.Pspec.GetName() is not ("geometry" or "scale-factor" or "scale")) return;
+                LogDesktop("monitor " + args.Pspec.GetName());
+                Raise();
+            };
         }
     }
+
+    /// <summary>Logs what the desktop reports, from every source (X root, Xft.dpi, GDK), once per call.</summary>
+    public static void LogDesktop(string why)
+    {
+        try
+        {
+            var (rootW, rootH) = RootSize();
+            var parts = new List<string>();
+            if (Gdk.Display.GetDefault()?.GetMonitors() is { } monitors)
+            {
+                for (uint i = 0; i < monitors.GetNItems(); i++)
+                {
+                    if (monitors.GetObject(i) is not Gdk.Monitor m) continue;
+                    m.GetGeometry(out var g);
+                    parts.Add($"{m.GetConnector()}:{g.X},{g.Y},{g.Width}x{g.Height}@f{m.GetScaleFactor()}/s{m.GetScale():0.###}");
+                }
+            }
+            Log.Event("desktop", ("why", why), ("root", $"{rootW}x{rootH}"), ("xft_scale", Scale()), ("gdk", string.Join(" ", parts)));
+        }
+        catch (Exception error)
+        {
+            Log.Event("desktop unreadable", ("error", error.GetType().Name));
+        }
+    }
+
+    /// <summary>
+    /// Raises <see cref="Changed"/> now when the monitors, their scale or the work area differ from what the last check saw.
+    /// A safety net for a change GDK did not announce (nothing arrives for some live scale changes under XWayland); called
+    /// before the panel opens and before a button press.
+    /// </summary>
+    public static void Revalidate()
+    {
+        var signature = Signature();
+        if (signature == _signature) return;
+        var first = _signature is null;
+        _signature = signature;
+        if (first) return;
+        LogDesktop("revalidate");
+        Changed?.Invoke();
+    }
+
+    private static string? _signature;
+
+    private static string Signature() => string.Join("|", All().Select(d =>
+        FormattableString.Invariant($"{d.Key}:{d.Bounds}:{d.WorkArea}:{d.Scale}")));
 
     private static void Raise()
     {
@@ -133,28 +192,20 @@ internal static class Displays
         Ui.Post(() =>
         {
             _changeQueued = false;
+            _signature = Signature();
             Changed?.Invoke();
+            // The desktop sets its work area (and sometimes its X scale) a moment after GDK's notice: check again.
+            Ui.After(TimeSpan.FromMilliseconds(500), Revalidate);
         });
     }
 
     private static DisplayInfo Describe(Gdk.Monitor monitor, double scale, ScreenRect? workInX)
     {
         monitor.GetGeometry(out var geometry);
-        var factor = Math.Max(monitor.GetScaleFactor(), 1);
         // GDK's X11 geometry is in X px / the integer scale factor: back to X px, then to logical px.
-        var bounds = new ScreenRect(geometry.X * factor / scale, geometry.Y * factor / scale,
-            geometry.Width * factor / scale, geometry.Height * factor / scale);
-        var work = bounds;
-        if (workInX is { } area)
-        {
-            var left = Math.Max(bounds.Left, area.Left / scale);
-            var top = Math.Max(bounds.Top, area.Top / scale);
-            var right = Math.Min(bounds.Right, area.Right / scale);
-            var bottom = Math.Min(bounds.Bottom, area.Bottom / scale);
-            // An unusable work area (no overlap) leaves the whole monitor.
-            if (right > left && bottom > top) work = new ScreenRect(left, top, right - left, bottom - top);
-        }
-        return new DisplayInfo(XScale.MonitorKey(monitor.GetConnector(), monitor.GetModel()), bounds, work, scale);
+        var bounds = XScale.MonitorBounds(geometry.X, geometry.Y, geometry.Width, geometry.Height, monitor.GetScaleFactor(), scale);
+        return new DisplayInfo(XScale.MonitorKey(monitor.GetConnector(), monitor.GetModel()), bounds,
+            XScale.WorkArea(bounds, workInX, scale), scale);
     }
 
     /// <summary>The current desktop's work area in X px (<c>_NET_WORKAREA</c>), the union over monitors; null when unset.</summary>
@@ -169,11 +220,20 @@ internal static class Displays
         return new ScreenRect(areas[at], areas[at + 1], areas[at + 2], areas[at + 3]);
     }, null);
 
+    /// <summary>
+    /// The root window's size in X px, asked of the server: <c>XDisplayWidth</c> is the connection's copy from its setup,
+    /// which stays the old size after the desktop's scale or mode changes.
+    /// </summary>
+    private static (int Width, int Height) RootSize() => X11.Run(d =>
+    {
+        X11.XGetGeometry(d, X11.Root(d), out _, out _, out _, out var width, out var height, out _, out _);
+        return ((int)width, (int)height);
+    }, (1280, 720));
+
     /// <summary>The whole X screen as one monitor, when GDK lists none.</summary>
     private static DisplayInfo Fallback(double scale)
     {
-        var (width, height) = X11.Run(d => (X11.XDisplayWidth(d, X11.XDefaultScreen(d)), X11.XDisplayHeight(d, X11.XDefaultScreen(d))),
-            (1280, 720));
+        var (width, height) = RootSize();
         var bounds = new ScreenRect(0, 0, width / scale, height / scale);
         return new DisplayInfo("", bounds, bounds, scale);
     }

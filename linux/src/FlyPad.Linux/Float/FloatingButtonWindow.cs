@@ -149,7 +149,8 @@ internal sealed class FloatingButtonWindow
         _display = display;
         _last = frame;
         _x11.EnsureRealized();
-        _x11.MoveTo(frame.X, frame.Y, display.Scale);
+        // Size too: after a live scale change the X window keeps its old size in X px.
+        _x11.MoveResize(frame, display.Scale);
         Log.Event("button placed", ("edge", placement.Edge.ToString().ToLowerInvariant()), ("x", Math.Round(frame.X)),
             ("y", Math.Round(frame.Y)), ("scale", display.Scale));
     }
@@ -165,7 +166,7 @@ internal sealed class FloatingButtonWindow
         _x11.EnsureRealized();
         _window.Present();
         // GDK may place a window at its map: say where it goes again.
-        _x11.MoveTo(_last.X, _last.Y, _display.Scale);
+        _x11.MoveResize(_last, _display.Scale);
         Log.Event("button shown");
     }
 
@@ -202,6 +203,7 @@ internal sealed class FloatingButtonWindow
 
     private void Press()
     {
+        Displays.Revalidate();
         _scale = Displays.Scale();
         _pointerStart = X11Window.PointerInX();
         var frame = _x11.Frame() ?? _last;

@@ -1,4 +1,5 @@
 using System.Globalization;
+using FlyPad.Core;
 
 namespace FlyPad.Linux.Core.Windowing;
 
@@ -28,6 +29,31 @@ public static class XScale
 
     /// <summary>A length in X px as logical px.</summary>
     public static double ToLogical(double x, double scale) => x / scale;
+
+    /// <summary>
+    /// A monitor's bounds in logical px from GDK's geometry (X px / the integer GDK scale factor: back to X px by
+    /// <paramref name="factor"/>, then to logical px by <paramref name="scale"/>). Works for every <paramref name="scale"/>
+    /// (1.25, 1.333, 1.75 as well as 1, 1.5, 2): the two factors differ whenever the scale is not the integer one.
+    /// </summary>
+    public static ScreenRect MonitorBounds(double x, double y, double width, double height, int factor, double scale)
+    {
+        var f = Math.Max(factor, 1);
+        return new ScreenRect(x * f / scale, y * f / scale, width * f / scale, height * f / scale);
+    }
+
+    /// <summary>
+    /// The work area of a monitor in logical px: <paramref name="areaInX"/> (the desktop's work area in X px) clipped to
+    /// <paramref name="bounds"/>; the whole monitor when there is no area or it does not overlap the monitor.
+    /// </summary>
+    public static ScreenRect WorkArea(ScreenRect bounds, ScreenRect? areaInX, double scale)
+    {
+        if (areaInX is not { } area) return bounds;
+        var left = Math.Max(bounds.Left, area.Left / scale);
+        var top = Math.Max(bounds.Top, area.Top / scale);
+        var right = Math.Min(bounds.Right, area.Right / scale);
+        var bottom = Math.Min(bounds.Bottom, area.Bottom / scale);
+        return right > left && bottom > top ? new ScreenRect(left, top, right - left, bottom - top) : bounds;
+    }
 
     /// <summary>
     /// The stable key of a monitor (connector plus model, as spike S2 recorded), saved with the button's placement.

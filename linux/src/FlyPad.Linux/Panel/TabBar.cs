@@ -22,6 +22,8 @@ internal sealed class TabBar
     private readonly Gtk.Box _tabs = Gtk.Box.New(Gtk.Orientation.Horizontal, 2);
     private readonly Gtk.Box _indicator = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
     private readonly Dictionary<Guid, Capsule> _capsules = [];
+    private readonly Stack<Capsule> _spare = [];
+    private const int MaxSpareCapsules = 4;
     private readonly Gtk.Button _pin = Gtk.Button.New();
     private TabRowState _state = new([]);
     private Guid? _renaming;
@@ -131,16 +133,19 @@ internal sealed class TabBar
         var ids = state.Tabs.Select(chip => chip.Id).ToHashSet();
         foreach (var gone in _capsules.Keys.Where(id => !ids.Contains(id)).ToList())
         {
-            _capsules[gone].Detach();
-            _tabs.Remove(_capsules[gone].Root);
+            var retired = _capsules[gone];
+            retired.Retire();
+            _tabs.Remove(retired.Root);
             _capsules.Remove(gone);
+            if (_spare.Count < MaxSpareCapsules) _spare.Push(retired);
         }
         Capsule? previous = null;
         foreach (var chip in state.Tabs)
         {
             if (!_capsules.TryGetValue(chip.Id, out var capsule))
             {
-                capsule = new Capsule(this, chip.Id);
+                if (_spare.TryPop(out capsule)) capsule.Reuse(chip.Id);
+                else capsule = new Capsule(this, chip.Id);
                 _capsules[chip.Id] = capsule;
                 _tabs.Append(capsule.Root);
             }
@@ -293,7 +298,7 @@ internal sealed class TabBar
     private sealed class Capsule
     {
         private readonly TabBar _owner;
-        private readonly Guid _id;
+        private Guid _id;
         private readonly Gtk.Label _title = Gtk.Label.New("");
         private readonly Gtk.Label _stateLabel = Gtk.Label.New("");
         private readonly Gtk.Stack _titleStack = Gtk.Stack.New();
@@ -377,18 +382,21 @@ internal sealed class TabBar
 
         public Gtk.Box Root { get; }
 
-        /// <summary>The tab is gone: its controllers and handlers go with it, so nothing keeps the widgets alive (the soak gate).</summary>
-        public void Detach()
+        /// <summary>The tab is gone: the capsule goes back to the spare list for the next tab (<see cref="Reuse"/>). Building and
+        /// destroying a capsule's widgets for every new tab and close kept about 70 KB each resident for good (soak, task 12.3).</summary>
+        public void Retire()
         {
-            _closeX.OnClicked -= _closeHandler;
-            _closeDot.OnClicked -= _closeHandler;
-            if (_click is not null) Root.RemoveController(_click);
-            if (_motion is not null) Root.RemoveController(_motion);
-            _click = null;
-            _motion = null;
+            var wasRenaming = _renaming;
             _renaming = false;
+            if (wasRenaming) ShowRename(false);
+            _hovered = false;
             _chip = null;
+            _stateLabel.SetText("");
+            _stateLabel.SetVisible(false);
+            Root.RemoveCssClass("dragging");
         }
+
+        public void Reuse(Guid id) => _id = id;
 
         public void Apply(TabChip chip, bool renaming)
         {
@@ -405,7 +413,7 @@ internal sealed class TabBar
             Toggle("unsaved", chip.Unsaved);
             Toggle("pinned", chip.Pinned);
             _title.SetTooltipText(chip.Label);
-            if (before?.Label != chip.Label)
+            if (before is null || before.Label != chip.Label)
             {
                 _stateLabel.SetText(chip.Label ?? "");
                 _stateLabel.SetVisible(chip.Label is not null);
@@ -470,7 +478,7 @@ internal sealed class TabBar
                         {
                             if (!_renaming || _entry is null) return;
                             _entry.GrabFocus();
-                            _entry.SelectRegion(0, -1);
+                            _entry.SelectRegion(0, SaveNaming.RenameSelectionLength(_entry.GetText()));
                         }));
                         return;
                     }
@@ -487,7 +495,7 @@ internal sealed class TabBar
             {
                 if (!_renaming || _entry is null) return;
                 _entry.GrabFocus();
-                _entry.SelectRegion(0, -1);
+                _entry.SelectRegion(0, SaveNaming.RenameSelectionLength(_entry.GetText()));
             }));
         }
     }

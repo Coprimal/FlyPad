@@ -12,6 +12,18 @@ internal static class Program
 
     public static int Main(string[] args)
     {
+        // First thing: glibc gives each thread that allocates its own malloc arena, and every arena of this process (GTK,
+        // Mesa, the .NET pool) kept about 2 MB resident, 55 MB in all (spike S5 follow-up, task 12.3). The runtime's own
+        // threads already exist, so only arenas created after this call are capped; the idle and soak numbers of 12.3 were
+        // measured with it. Two arenas are enough here: the allocations that matter happen on the main loop (no separate
+        // speed measurement). A system without glibc's mallopt simply keeps the default: this must never stop the start.
+        try
+        {
+            mallopt(MArenaMax, 2);
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
+        {
+        }
         // Both run before any GTK init: they must work on a machine without a display.
         if (args.Contains("--version"))
         {
@@ -20,21 +32,8 @@ internal static class Program
         }
         if (args.Contains("--self-check")) return SelfCheck();
 
-#if DEBUG
-        // Phase 3 spikes: `--spike <name>` (or FLYPAD_SPIKE; `--cmd` goes to a running spike). Task 12.5 deletes this block and
-        // the spike files of Debug/.
-        if (SpikeName(args) is not null || args.Contains("--cmd")) return Spikes.SpikeApp.Run(SpikeName(args), args);
-#endif
         return App.Run(args);
     }
-
-#if DEBUG
-    private static string? SpikeName(string[] args)
-    {
-        var at = Array.IndexOf(args, "--spike");
-        return at >= 0 && at + 1 < args.Length ? args[at + 1] : Environment.GetEnvironmentVariable("FLYPAD_SPIKE");
-    }
-#endif
 
     /// <summary>Before GTK init: the editor and the floating button need X11 (XWayland on Wayland sessions).</summary>
     internal static void AllowX11Only() => gdk_set_allowed_backends("x11");
@@ -62,6 +61,11 @@ internal static class Program
         Console.WriteLine($"self-check OK version={Version()} editor={editor}");
         return 0;
     }
+
+    private const int MArenaMax = -8;
+
+    [DllImport("libc")]
+    private static extern int mallopt(int parameter, int value);
 
     // GDK 4 is part of libgtk-4 (there is no libgdk-4.so.1).
     [DllImport("libgtk-4.so.1")]

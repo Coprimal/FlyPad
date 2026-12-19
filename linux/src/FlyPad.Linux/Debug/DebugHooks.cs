@@ -38,7 +38,7 @@ internal sealed record DebugOptions(string? DataDirectory, bool OpenPanel, int? 
 /// DEBUGCMD: <c>flypad --debug "&lt;cmd&gt;[\n&lt;cmd&gt;...]" [--wait]</c>, forwarded to the primary instance through the
 /// GApplication remote command line. The batch separator is a real newline or the two characters backslash and n. With
 /// <c>--wait</c> the process exits when the batch is done: 0, 3 when a command timed out (1 when one failed). Commands:
-/// show, hide, toggle, newTab, selectTab i, closeTab i, insert text, mode, open path, quit; settings; fakeUpdate v and
+/// show, hide, toggle, newTab, selectTab i, closeTab i, insert text, mode, open path, gc, quit; settings; fakeUpdate v and
 /// clearUpdate belong to a later phase (logged, not failed).
 /// </summary>
 internal static class DebugHooks
@@ -96,6 +96,13 @@ internal static class DebugHooks
                 break;
             case "fakeUpdate" or "clearUpdate":
                 Log.Event("debug command not available yet", ("name", parts[0]));
+                break;
+            case "gc":
+                // The soak's leak check (measure.sh): a full collection, then the managed heap the app still holds.
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                Log.Event("gc", ("heap_bytes", GC.GetTotalMemory(false)));
                 break;
             case "quit":
                 app.Quit();

@@ -24,7 +24,7 @@ internal sealed class Toolbar
     private readonly Gtk.MenuButton _more = Gtk.MenuButton.New();
     private readonly Gtk.PopoverMenu _morePopover;
     private readonly Gio.Menu _appSection = Gio.Menu.New();
-    private Guid? _moreFor;
+    private readonly Gio.Menu _moreModel = Gio.Menu.New();
     private bool _moreEmpty;
     private IReadOnlyList<TabMenuEntry> _moreEntries = [];
     private int _tocLoad;
@@ -74,7 +74,7 @@ internal sealed class Toolbar
         _more.AddCssClass("flat");
         _more.AddCssClass("fp-tool");
         // The button's own SetMenuModel would replace this popover (and its busy tracking): the model goes on the popover.
-        _morePopover = Gtk.PopoverMenu.NewFromModel(null);
+        _morePopover = Gtk.PopoverMenu.NewFromModel(_moreModel);
         Busy.Track(_morePopover, _beginBusy);
         // The app section (Settings…, Quit FlyPad) is always in the menu, so a run with no tray can still reach both.
         var appActions = Gio.SimpleActionGroup.New();
@@ -191,23 +191,20 @@ internal sealed class Toolbar
     {
         if (document is null)
         {
-            _moreFor = null;
             _moreEntries = [];
             if (_moreEmpty) return;
             _moreEmpty = true;
-            var empty = Gio.Menu.New();
-            empty.AppendSection(null, _appSection);
-            _morePopover.SetMenuModel(empty);
+            _moreModel.RemoveAll();
+            _moreModel.AppendSection(null, _appSection);
             return;
         }
         var entries = _menu.Entries(document);
-        if (!_moreEmpty && _moreFor == document.Id && entries.SequenceEqual(_moreEntries)) return;
+        if (!_moreEmpty && entries.SequenceEqual(_moreEntries)) return;
         _moreEmpty = false;
-        _moreFor = document.Id;
         _moreEntries = entries;
-        var model = TabMenu.Build(document, entries);
-        model.AppendSection(null, _appSection);
-        _morePopover.SetMenuModel(model);
+        _moreModel.RemoveAll();
+        TabMenu.Fill(_moreModel, TabMenu.ActiveTab, entries);
+        _moreModel.AppendSection(null, _appSection);
     }
 
     private static void AddAppAction(Gio.SimpleActionGroup group, string name, Action run)

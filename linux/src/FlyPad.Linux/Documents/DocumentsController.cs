@@ -799,14 +799,28 @@ internal sealed class DocumentsController
     /// <summary>Runs host steps one after another on the UI thread; a failed step is logged and the next one runs.</summary>
     private Task Enqueue(Func<Task> operation)
     {
-        var previous = _tail;
-        _tail = RunAfterAsync(previous, operation);
+        var link = new Link(_tail);
+        _tail = RunAfterAsync(link, operation);
         return _tail;
     }
 
-    private static async Task RunAfterAsync(Task previous, Func<Task> operation)
+    /// <summary>The previous step, handed over in a box that <see cref="RunAfterAsync"/> empties. An async method keeps its
+    /// arguments for as long as its task lives, so passing the previous task itself made every step hold all earlier ones.</summary>
+    private sealed class Link(Task previous)
     {
-        await previous.ConfigureAwait(true);
+        private Task? _previous = previous;
+
+        public Task Take()
+        {
+            var previous = _previous ?? Task.CompletedTask;
+            _previous = null;
+            return previous;
+        }
+    }
+
+    private static async Task RunAfterAsync(Link link, Func<Task> operation)
+    {
+        await link.Take().ConfigureAwait(true);
         try
         {
             await operation();
