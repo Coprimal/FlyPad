@@ -9,7 +9,7 @@
 #                                               to $OUT/publish/linux-<rid>
 #   buildvm.sh <arm64|amd64> self-check        run FlyPad --self-check on the last publish in the VM
 #   buildvm.sh <arm64|amd64|all> package [--ref <sha>] [--debug] [--version <x.y.z>]
-#                                               publish, then make the AppImage and the .deb in $OUT/release/<x.y.z>
+#                                               publish, then make the AppImage and the .deb in $OUT/release/<x.y.z> (v<x.y.z> with --ref)
 #                                               (x.y.z = <Version> of windows/Directory.Build.props, the one version source;
 #                                               with --debug or --version, test builds, in $OUT/release/test-<x.y.z>).
 #                                               Default: this working tree's tracked and unignored files (the sync tar);
@@ -169,6 +169,8 @@ if [[ -n $REF ]]; then
     exit 2
   fi
   PACKAGE_ARGS+=(--ref "$COMMIT")
+  # A --ref build is a release one: scripts/linux-leg.sh and release.sh read it in $OUT/release/v<x.y.z>.
+  [[ -n $RELEASE_PREFIX ]] || RELEASE_PREFIX=v
 fi
 if [[ $MODE == package ]]; then
   if [[ -z $VERSION ]]; then
