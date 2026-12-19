@@ -8,6 +8,8 @@ each version has a section here and one with the same `## [X.Y.Z] - YYYY-MM-DD` 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
 ### Added
 - FlyPad for Windows: the floating button and panel with tabs, the WYSIWYG and Source Markdown editor, and code blocks you can copy, like on macOS, with Ctrl in place of Cmd.
 - Untitled tabs and unsaved changes survive quit and restart.

@@ -7,5 +7,10 @@ each version has a section here and one with the same `## [X.Y.Z] - YYYY-MM-DD` 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
 ### Added
-- FlyPad for Linux (AppImage, .deb, apt)
+- FlyPad for Linux: the floating button and panel with tabs, the WYSIWYG and Source Markdown editor, and code blocks you can copy, like on macOS, with Ctrl in place of Cmd. It runs on X11 and under XWayland.
+- Untitled tabs and unsaved changes survive quit and restart.
+- A global shortcut (through the desktop portal), a tray icon and launch at login.
+- AppImage (x86_64 and aarch64) with automatic updates, and a .deb (amd64 and arm64) from the apt repository `https://apt.coprimal.dev/flypad`.

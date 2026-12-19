@@ -4,6 +4,10 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
+No changes on macOS; this version ships with the Windows and Linux updates.
+
 ## [0.2.1] - 2026-12-17
 
 ### Added
