@@ -20,6 +20,7 @@ public static class DesktopEntry
         Exec={QuoteExec(executable)} %F
         Icon={AppId}
         Terminal=false
+        StartupWMClass=FlyPad
         Categories=Utility;TextEditor;
         {GeneratedMarker}
 
@@ -33,6 +34,7 @@ public static class DesktopEntry
         Exec={QuoteExec(executable)}
         Icon={AppId}
         Terminal=false
+        StartupWMClass=FlyPad
         X-GNOME-Autostart-enabled=true
         {GeneratedMarker}
 

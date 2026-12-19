@@ -1,0 +1,14 @@
+Package: flypad
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Coprimal <Coprimal@users.noreply.github.com>
+Installed-Size: @INSTALLED_SIZE@
+Section: editors
+Priority: optional
+Homepage: https://flypad.coprimal.dev
+Depends: libc6 (>= 2.35), libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.5), libwebkitgtk-6.0-4 (>= 2.44), libglib2.0-0t64 | libglib2.0-0, libx11-6, xwayland
+Recommends: xdg-desktop-portal-gnome, gnome-shell-extension-appindicator
+Description: A floating scratchpad for code and Markdown
+ FlyPad is a floating scratchpad for code and Markdown, always one click
+ away. It lives in a small button and the tray, and opens a panel with a
+ fast editor when you need it.

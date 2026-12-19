@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.math2it.flypad</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>FlyPad</name>
+  <summary>A floating scratchpad for code and Markdown</summary>
+  <description>
+    <p>FlyPad is a floating scratchpad for code and Markdown, always one click away. It lives in a small button and the tray, and opens a panel when you need it.</p>
+    <ul>
+      <li>Jot down notes and snippets in a fast editor with syntax highlighting.</li>
+      <li>Open the panel from the button, the tray or a global shortcut.</li>
+      <li>Drop files onto the panel or the button to open them.</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.math2it.flypad.desktop</launchable>
+  <url type="homepage">https://flypad.coprimal.dev</url>
+  <url type="bugtracker">https://github.com/Coprimal/FlyPad/issues</url>
+  <developer id="dev.coprimal">
+    <name>Coprimal</name>
+  </developer>
+  <content_rating type="oars-1.1" />
+  <!-- The packager may put <releases><release version="X.Y.Z" date="YYYY-MM-DD" /></releases> here. -->
+</component>

@@ -1,0 +1,3 @@
+#!/bin/sh
+# /usr/bin/flypad of the .deb.
+exec /usr/lib/flypad/FlyPad "$@"

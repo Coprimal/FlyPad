@@ -24,6 +24,24 @@ public sealed class DesktopEntryTests
         Assert.EndsWith("\n", text);
     }
 
+    [Fact]
+    public void EveryGeneratedEntryNamesTheWindowClass()
+    {
+        Assert.Contains("StartupWMClass=FlyPad\n", DesktopEntry.Launcher("/a/FlyPad.AppImage"));
+        Assert.Contains("StartupWMClass=FlyPad\n", DesktopEntry.Autostart("/usr/bin/flypad"));
+    }
+
+    [Fact]
+    public void AnOldGeneratedEntryWithoutTheWindowClassDiffersFromTheCurrentOneSoItIsRewritten()
+    {
+        var old = DesktopEntry.Launcher("/a/FlyPad.AppImage").Replace("StartupWMClass=FlyPad\n", "");
+        Assert.True(DesktopEntry.IsGenerated(old));
+        Assert.NotEqual(DesktopEntry.Launcher("/a/FlyPad.AppImage"), old);
+        var oldAuto = DesktopEntry.Autostart("/usr/bin/flypad").Replace("StartupWMClass=FlyPad\n", "");
+        Assert.True(DesktopEntry.IsGenerated(oldAuto));
+        Assert.NotEqual(DesktopEntry.Autostart("/usr/bin/flypad"), oldAuto);
+    }
+
     [Theory]
     [InlineData(null, false)]
     [InlineData("[Desktop Entry]\nName=FlyPad\n", false)]
