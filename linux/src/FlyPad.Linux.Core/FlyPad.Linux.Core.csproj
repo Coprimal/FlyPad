@@ -6,6 +6,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../../windows/src/FlyPad.Core/FlyPad.Core.csproj" />
   </ItemGroup>
 </Project>

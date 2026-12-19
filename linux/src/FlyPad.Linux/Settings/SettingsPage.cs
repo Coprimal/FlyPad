@@ -12,8 +12,7 @@ internal sealed record SettingsContext(
     GlobalShortcuts? Shortcuts,
     Func<IDisposable> BeginBusy,
     LaunchTarget? Target,
-    Func<bool> UpdatesEnabled,
-    Action CheckForUpdates);
+    UpdateService Updates);
 
 /// <summary>
 /// The macOS rows: General (Show the floating button, Global shortcut, Launch at login), Editor (Default Markdown mode, Wrap
@@ -28,6 +27,7 @@ internal sealed class SettingsPage
     private readonly List<Action> _syncs = [];
     private readonly Adw.SwitchRow _login = Adw.SwitchRow.New();
     private readonly Gtk.Button _check = Gtk.Button.NewWithLabel("Check for Updates\u2026");
+    private readonly Gtk.Button _act = Gtk.Button.New();
     private readonly Adw.ActionRow _version = Adw.ActionRow.New();
     private bool _syncing;
     private bool _loginBusy;
@@ -65,9 +65,12 @@ internal sealed class SettingsPage
     /// <summary>The update state changed (Phase 9): "Check for Updates…" and its hint follow <see cref="SettingsContext.UpdatesEnabled"/>.</summary>
     public void RefreshUpdates()
     {
-        var enabled = _context.UpdatesEnabled();
-        _check.SetSensitive(enabled);
-        _version.SetSubtitle(enabled ? "" : "Updates are off in this build (no update signing key).");
+        var updates = _context.Updates;
+        _check.SetSensitive(updates.CanCheck);
+        _version.SetSubtitle(updates.Enabled ? updates.StatusText ?? "" : "Updates are off in this build (no update signing key).");
+        var label = updates.ActionLabel;
+        _act.SetVisible(label is not null);
+        if (label is not null) _act.SetLabel(label);
     }
 
     // ---- Groups ---------------------------------------------------------------------------------------------------
@@ -111,7 +114,11 @@ internal sealed class SettingsPage
             (settings, on) => settings with { AutoCheckUpdates = on }));
         _version.SetTitle($"FlyPad {Program.Version()}");
         _check.SetValign(Gtk.Align.Center);
-        _check.OnClicked += (_, _) => Safe("check for updates", _context.CheckForUpdates);
+        _check.OnClicked += (_, _) => Safe("check for updates", _context.Updates.CheckNow);
+        _act.SetValign(Gtk.Align.Center);
+        _act.AddCssClass("suggested-action");
+        _act.OnClicked += (_, _) => Safe("update action", _context.Updates.Act);
+        _version.AddSuffix(_act);
         _version.AddSuffix(_check);
         group.Add(_version);
         RefreshUpdates();

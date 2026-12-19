@@ -31,6 +31,7 @@ internal sealed class App
     private GlobalShortcuts? _shortcuts;
     private TrayIcon? _tray;
     private SettingsPage? _settingsPage;
+    private UpdateService? _updates;
     private LaunchTarget? _target;
     private bool _started;
     /// <summary>The panel's first frame was painted and the editor load started (ends a <see cref="WhenShownAsync"/> wait).</summary>
@@ -141,11 +142,14 @@ internal sealed class App
         // FlyPad lives in the button and the tray, not in a window: without a hold the application would quit when the
         // panel is hidden.
         _app.Hold();
+        _updates = new UpdateService(_settings, _target, Quit);
+        _updates.Changed += OnUpdatesChanged;
         CreateFloat();
         CreateShortcuts();
         CreateSettings();
         StartTray();
         SyncLaunchAtLogin();
+        _updates.Start();
 #if DEBUG
         if (_options.OpenPanel) _controller!.Show();
 #endif
@@ -164,15 +168,33 @@ internal sealed class App
 
     private void CreateSettings()
     {
-        var context = new SettingsContext(_shortcuts, _controller!.BeginBusy, _target, UpdatesEnabled, CheckForUpdates);
+        var context = new SettingsContext(_shortcuts, _controller!.BeginBusy, _target, _updates!);
         _settingsPage = new SettingsPage(_root!.SettingsSlot, _settings!, context);
     }
 
-    /// <summary>Phase 9 replaces these two with the updater's: until then the build has no update key.</summary>
-    private static bool UpdatesEnabled() => false;
-
-    private static void CheckForUpdates()
+    /// <summary>The update state changed: the tray badge and the Settings rows follow it (the toolbar button binds itself).</summary>
+    private void OnUpdatesChanged()
     {
+        _tray?.SetUpdate(_updates!.State is UpdateState.Ready or UpdateState.Available ? _updates.Offered?.ToString() : null);
+        _settingsPage?.RefreshUpdates();
+    }
+
+    /// <summary>The tray's "Check for Updates…" / "Update to FlyPad X…": installs a ready update, else checks (an update that
+    /// comes through apt or the releases page is shown in Settings).</summary>
+    private void TrayUpdateAction()
+    {
+        switch (_updates!.State)
+        {
+            case UpdateState.Ready:
+                _updates.Act();
+                break;
+            case UpdateState.Available:
+                OpenSettings();
+                break;
+            default:
+                _updates.CheckNow();
+                break;
+        }
     }
 
     /// <summary>The global hotkey. Each system service is independent: one that cannot start leaves the others running.</summary>
@@ -201,9 +223,9 @@ internal sealed class App
                     _documents!.NewTab();
                 },
                 OpenSettings: OpenSettings,
-                CheckForUpdates: CheckForUpdates,
+                CheckForUpdates: TrayUpdateAction,
                 Quit: Quit), logo);
-            tray.SetUpdatesEnabled(UpdatesEnabled());
+            tray.SetUpdatesEnabled(_updates!.Enabled);
             tray.Start();
             _tray = tray;
         }
@@ -260,6 +282,7 @@ internal sealed class App
     {
         try
         {
+            _updates?.Dispose();
             _shortcuts?.Stop();
             _documents?.Store.SaveNow();
             // Settings are written on the thread pool: wait for the queued writes (the last drop or resize).
@@ -297,6 +320,7 @@ internal sealed class App
             _documents!.Open(paths);
         };
         _root = new PanelRoot(panel, _controller, _documents!, _settings!, _host, OpenSettings, Quit);
+        _root.Toolbar.BindUpdates(_updates!);
         // The panel is on screen with the placeholder when Shown is raised: the editor loads after, never in the click.
         _controller.Shown += OnPanelShown;
         _controller.Hidden += OnPanelHidden;

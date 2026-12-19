@@ -3,7 +3,9 @@
 using FlyPad.Core;
 using FlyPad.Core.Bridge;
 using FlyPad.Linux.Core.Panel;
+using FlyPad.Linux.Core.Update;
 using FlyPad.Linux.Documents;
+using FlyPad.Linux.Services;
 
 namespace FlyPad.Linux.Panel;
 
@@ -46,7 +48,7 @@ internal sealed class Toolbar
         _path.AddCssClass("fp-path");
         Widget.Append(_path);
 
-        // Phase 9 puts the Update button here.
+        // The Update button (BindUpdates) goes here.
         UpdateSlot = Gtk.Box.New(Gtk.Orientation.Horizontal, 0);
         Widget.Append(UpdateSlot);
 
@@ -87,8 +89,58 @@ internal sealed class Toolbar
 
     public Gtk.Box Widget { get; }
 
-    /// <summary>Empty; the update button goes here (Phase 9), left of the table of contents.</summary>
+    /// <summary>The update button's place, left of the table of contents.</summary>
     public Gtk.Box UpdateSlot { get; }
+
+    /// <summary>
+    /// The Update button: hidden until an update waits. "Install FlyPad X" restarts into the installed AppImage update; for an
+    /// update that comes through apt or the releases page, the click opens a note with that text (and a Download button).
+    /// </summary>
+    public void BindUpdates(UpdateService updates)
+    {
+        var button = Gtk.Button.NewWithLabel("");
+        button.SetFocusOnClick(false);
+        button.SetVisible(false);
+        button.AddCssClass("suggested-action");
+        button.AddCssClass("fp-update");
+        var note = Gtk.Label.New("");
+        note.SetWrap(true);
+        note.SetMaxWidthChars(36);
+        note.SetXalign(0);
+        var download = Gtk.Button.NewWithLabel("Download");
+        download.SetHalign(Gtk.Align.End);
+        var box = Gtk.Box.New(Gtk.Orientation.Vertical, 8);
+        box.SetMarginTop(10);
+        box.SetMarginBottom(10);
+        box.SetMarginStart(10);
+        box.SetMarginEnd(10);
+        box.Append(note);
+        box.Append(download);
+        var popover = Gtk.Popover.New();
+        popover.SetChild(box);
+        popover.SetParent(button);
+        Busy.Track(popover, _beginBusy);
+        UpdateSlot.Append(button);
+        download.OnClicked += (_, _) => Busy.Safe("update download", () =>
+        {
+            popover.Popdown();
+            updates.Act();
+        });
+        button.OnClicked += (_, _) => Busy.Safe("update button", () =>
+        {
+            if (updates.State == UpdateState.Ready) updates.Act();
+            else popover.Popup();
+        });
+        updates.Changed += () =>
+        {
+            var show = updates.State is UpdateState.Ready or UpdateState.Available;
+            button.SetVisible(show);
+            if (!show) return;
+            button.SetLabel(updates.State == UpdateState.Ready ? updates.ActionLabel! : $"FlyPad {updates.Offered} available");
+            note.SetText(updates.StatusText ?? "");
+            download.SetVisible(updates.Route == UpdateRoute.Download);
+        };
+    }
 
     public void Update()
     {

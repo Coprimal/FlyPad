@@ -15,6 +15,12 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <!-- The updater and the log are plain .NET: linked in to test the install without the GTK app. -->
+  <ItemGroup>
+    <Compile Include="..\..\src\FlyPad.Linux\System\AppImageUpdater.cs" Link="Linked\AppImageUpdater.cs" />
+    <Compile Include="..\..\src\FlyPad.Linux\Log.cs" Link="Linked\Log.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\..\src\FlyPad.Linux.Core\FlyPad.Linux.Core.csproj" />
   </ItemGroup>
