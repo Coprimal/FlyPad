@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- FlyPad for Linux: GTK 4 + libadwaita + WebKitGTK 6 through GirCore. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>FlyPad</AssemblyName>
+    <RootNamespace>FlyPad.Linux</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="GirCore.Gtk-4.0" />
+    <PackageReference Include="GirCore.Adw-1" />
+    <PackageReference Include="GirCore.WebKit-6.0" />
+    <PackageReference Include="Tmds.DBus.Protocol" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../FlyPad.Linux.Core/FlyPad.Linux.Core.csproj" />
+    <ProjectReference Include="../../../windows/src/FlyPad.Core/FlyPad.Core.csproj" />
+  </ItemGroup>
+
+  <!-- The editor page (the macOS app's) and the icon, linked from the repo, not copied into it. -->
+  <ItemGroup>
+    <Content Include="$(MSBuildThisFileDirectory)../../../App/EditorWeb/**" Link="EditorWeb/%(RecursiveDir)%(Filename)%(Extension)"
+      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(MSBuildThisFileDirectory)../../../assets/logo_256.png" Link="logo_256.png"
+      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Resources/flypad.css" Link="flypad.css"
+      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

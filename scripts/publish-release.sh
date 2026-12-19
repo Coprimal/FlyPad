@@ -21,6 +21,10 @@
 # Latest never lacks its Windows packages (a Velopack feed without its nupkg breaks updates),
 # and a failed step leaves an unpublished draft, never a broken public release.
 #
+# --linux (the scripts/ship.sh flow, unless --no-linux) adds a `## Linux` section to the release body, from the
+# `## [X.Y.Z]` section of linux/CHANGELOG.md (after the Windows install notes). It uploads nothing: the Linux packages
+# are attached by scripts/linux-leg.sh finish (linux/scripts/release.sh --attach) once this release is published.
+#
 # This does NOT build/sign/notarize (build-and-notarize.sh) or commit anything. It only
 # creates + pushes the tag and the GitHub Release. scripts/ship.sh runs the whole chain.
 #
@@ -35,6 +39,7 @@
 #   scripts/publish-release.sh release/export/FlyPad-1.0.0.zip
 #   scripts/publish-release.sh --yes [<zip>]      # no prompt
 #   scripts/publish-release.sh --windows release/windows/1.0.0 release/export/FlyPad-1.0.0.zip
+#   scripts/publish-release.sh --yes --windows release/windows/1.0.0 --linux release/export/FlyPad-1.0.0.zip
 #   GH_REPO=owner/repo scripts/publish-release.sh # another GitHub repo
 #
 set -euo pipefail
@@ -42,8 +47,9 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CHANGELOG="$REPO_ROOT/CHANGELOG.md"
 WINDOWS_CHANGELOG="$REPO_ROOT/windows/CHANGELOG.md"
+LINUX_CHANGELOG="$REPO_ROOT/linux/CHANGELOG.md"
 INSTALL_NOTES="$REPO_ROOT/windows/scripts/install-notes.md"
-USAGE="usage: scripts/publish-release.sh [--yes|-y] [--windows <dir>] [<notarized-zip>]"
+USAGE="usage: scripts/publish-release.sh [--yes|-y] [--windows <dir>] [--linux] [<notarized-zip>]"
 GH_REPO="${GH_REPO:-Coprimal/FlyPad}"
 
 # The `## [X.Y.Z]` section of changelog $1 for version $2, without its heading: the lines
@@ -67,12 +73,14 @@ changelog_section() {
 YES=false
 ZIP=""
 WINDOWS_DIR=""
+LINUX=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --yes|-y) YES=true ;;
     --windows)
       [[ $# -ge 2 && -n "$2" ]] || { echo "$USAGE" >&2; exit 1; }
       WINDOWS_DIR="$2"; shift ;;
+    --linux) LINUX=true ;;
     -*) echo "$USAGE" >&2; exit 1 ;;
     *) ZIP="$1" ;;
   esac
@@ -86,6 +94,10 @@ if [[ -n "$WINDOWS_DIR" ]]; then
   compgen -G "$WINDOWS_DIR/*" >/dev/null || { echo "error: $WINDOWS_DIR is empty" >&2; exit 1; }
   [[ -f "$WINDOWS_CHANGELOG" ]] || { echo "error: $WINDOWS_CHANGELOG not found" >&2; exit 1; }
   [[ -f "$INSTALL_NOTES" ]]     || { echo "error: $INSTALL_NOTES not found" >&2; exit 1; }
+fi
+
+if [[ "$LINUX" == true ]]; then
+  [[ -f "$LINUX_CHANGELOG" ]] || { echo "error: $LINUX_CHANGELOG not found" >&2; exit 1; }
 fi
 
 if [[ -n "$ZIP" ]]; then
@@ -163,12 +175,21 @@ if [[ -n "$WINDOWS_DIR" ]]; then
   fi
 fi
 
+if [[ "$LINUX" == true ]]; then
+  LINUX_NOTES_BODY="$(changelog_section "$LINUX_CHANGELOG" "$VERSION")"
+  if [[ -z "$(printf '%s' "$LINUX_NOTES_BODY" | tr -d '[:space:]')" ]]; then
+    echo "error: no '## [$VERSION]' section with content found in linux/CHANGELOG.md." >&2
+    echo "       add the Linux release notes for $VERSION before publishing (or ship with --no-linux)." >&2
+    exit 1
+  fi
+fi
+
 # Path fixed here (for the confirmation echo); written only after the confirm below
 # so an aborted run leaves no stray file behind.
 NOTES_FILE="$(dirname "$ZIP")/FlyPad-${VERSION}.md"
-# The GitHub release body: the Sparkle notes, or both platforms' notes with --windows.
+# The GitHub release body: the Sparkle notes, or every platform's notes with --windows / --linux.
 RELEASE_NOTES_FILE="$NOTES_FILE"
-if [[ -n "$WINDOWS_DIR" ]]; then
+if [[ -n "$WINDOWS_DIR" || "$LINUX" == true ]]; then
   RELEASE_NOTES_FILE="$(mktemp)"
   trap 'rm -f "$RELEASE_NOTES_FILE"' EXIT
 fi
@@ -215,6 +236,9 @@ echo "  notes   : $NOTES_FILE"
 if [[ -n "$WINDOWS_DIR" ]]; then
   echo "  windows : $WINDOWS_DIR ($(find "$WINDOWS_DIR" -maxdepth 1 -type f | wc -l | tr -d ' ') files)"
 fi
+if [[ "$LINUX" == true ]]; then
+  echo "  linux   : release notes only (the packages are attached by scripts/linux-leg.sh finish)"
+fi
 echo
 if [[ "$YES" == false ]]; then
   read -r -p "Proceed? [y/N] " reply
@@ -223,10 +247,17 @@ fi
 
 # --- 6. Tag + GitHub Release -----------------------------------------------
 printf '%s\n' "$NOTES_BODY" > "$NOTES_FILE"
-if [[ -n "$WINDOWS_DIR" ]]; then
+if [[ -n "$WINDOWS_DIR" || "$LINUX" == true ]]; then
   {
-    printf '## macOS\n\n%s\n\n## Windows\n\n%s\n\n' "$NOTES_BODY" "$WINDOWS_NOTES_BODY"
-    cat "$INSTALL_NOTES"
+    printf '## macOS\n\n%s\n\n' "$NOTES_BODY"
+    if [[ -n "$WINDOWS_DIR" ]]; then
+      printf '## Windows\n\n%s\n\n' "$WINDOWS_NOTES_BODY"
+      cat "$INSTALL_NOTES"
+    fi
+    if [[ "$LINUX" == true ]]; then
+      [[ -z "$WINDOWS_DIR" ]] || printf '\n'
+      printf '## Linux\n\n%s\n' "$LINUX_NOTES_BODY"
+    fi
   } > "$RELEASE_NOTES_FILE"
 fi
 

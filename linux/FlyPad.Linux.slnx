@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FlyPad.Linux/FlyPad.Linux.csproj" />
+    <Project Path="src/FlyPad.Linux.Core/FlyPad.Linux.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FlyPad.Linux.Tests/FlyPad.Linux.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/FeedSigner/FeedSigner.csproj" />
+  </Folder>
+</Solution>

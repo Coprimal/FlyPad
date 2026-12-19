@@ -1,0 +1,7 @@
+#!/bin/sh
+# Entry point of the FlyPad AppImage. GTK and WebKit are the system's libraries, so nothing is bundled and no library path is set.
+# Never set or change APPDIR or APPIMAGE: the updater trusts the runtime's values.
+set -eu
+
+here="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+exec "$here/usr/lib/flypad/FlyPad" "$@"

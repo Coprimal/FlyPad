@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>FlyPad.Linux.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.mtp-off" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <!-- The updater and the log are plain .NET: linked in to test the install without the GTK app. -->
+  <ItemGroup>
+    <Compile Include="..\..\src\FlyPad.Linux\System\AppImageUpdater.cs" Link="Linked\AppImageUpdater.cs" />
+    <Compile Include="..\..\src\FlyPad.Linux\Log.cs" Link="Linked\Log.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FlyPad.Linux.Core\FlyPad.Linux.Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,10 @@
+<Project>
+  <!-- The one app version macOS, Windows and Linux share (<Version>, nullable, warnings as errors). -->
+  <Import Project="../windows/Directory.Build.props" />
+
+  <PropertyGroup>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+</Project>

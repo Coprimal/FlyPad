@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=FlyPad
+Comment=A floating editor for quickly jotting down notes
+Exec=flypad %F
+Icon=com.math2it.flypad
+Terminal=false
+StartupWMClass=FlyPad
+Categories=Utility;TextEditor;

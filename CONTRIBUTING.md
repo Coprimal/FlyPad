@@ -39,6 +39,15 @@ The Windows app lives in `windows/` (C# on .NET 10, WinUI 3 and WebView2; see [w
 - The Windows version is `<Version>` in `windows/Directory.Build.props`; `scripts/bump-version.sh` keeps it equal to `MARKETING_VERSION`.
 - A change to the shared editor (`editor/`, `App/EditorWeb`) must work on both platforms: run `npm run smoke`.
 
+## Linux
+
+The Linux app lives in `linux/` (C# on .NET 10, GTK 4, libadwaita and WebKitGTK 6; see [linux/README.md](linux/README.md)). On a Mac it only compiles; everything that runs on Linux runs in the Linux VMs:
+
+- Build on the Mac: `~/.dotnet/dotnet build linux/FlyPad.Linux.slnx -c Debug -warnaserror`.
+- `linux/scripts/buildvm.sh <arm64|amd64> gate` builds with `-warnaserror` and runs the tests in a Linux build VM; `publish` makes the self-contained build and `package` the AppImage and `.deb`. `linux/scripts/vm-deploy.sh` runs a build in the Linux test VM.
+- Linux builds go only into the Linux build VMs through `buildvm.sh`, never into OrbStack or another VM. Every script takes `~/.vmpal-locks/linux.lock`; exit 75 means it is held, so wait and re-run, and release it when you are done (`linux/scripts/vmlock.sh release`).
+- The Linux version is the shared `<Version>` (`scripts/bump-version.sh`).
+
 ## Project layout
 
 ```
@@ -73,17 +82,19 @@ FlyPad runs all day, so it must stay light and must not grow. `scripts/measure.s
 | `soak` (300 open/hide cycles) | WebKit at cycle 300 ≤ +20 % of cycle 30 |
 | `release` (after the idle release) | FlyPad ≤ baseline + 10 MB |
 
-`editor.js` must stay under 5 MB and be ready in under 300 ms. Never relax a budget without a measurement to back it. Do not run another Debug FlyPad during a measurement: `debug-send` commands go to all of them.
+`editor.js` must stay under 5 MB and be ready in under 300 ms. Never relax a budget without a measurement to back it. On Linux, measured in the test VM as PSS (FlyPad plus every WebKit process): idle with the WebView released ≤ 200 MB, no WebKit process within 10 s, CPU ≤ 0.1 %, ≤ 1 wakeup/s; panel open with 3 tabs ≤ 472 MB in total; soak: WebKit at cycle 300 ≤ +20 % of cycle 30, FlyPad ≤ +15 MB. Do not run another Debug FlyPad during a measurement: `debug-send` commands go to all of them.
 
 ## Update feed
 
 Installed copies read `https://flypad.coprimal.dev/appcast.xml`, served from the root `appcast.xml` on `main` by GitHub Pages. Never move or rename that file, change the Pages source or remove the custom domain. The updater stays off while `SUPublicEDKey` in `App/Info.plist` is empty.
 
+The Linux AppImage reads `https://flypad.coprimal.dev/linux/update-feed.json` (with its `.sig`), staged from `linux/update-feed.json` by the same Pages workflow; both files or none. The `.deb` updates through apt (`https://apt.coprimal.dev/flypad`).
+
 ## Pull requests
 
 - Keep each change small and match the surrounding style.
 - Commit messages are one line: `<type>(<scope>): <summary>` (`feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`).
-- Add user-facing changes under `## [Unreleased]` in `CHANGELOG.md` (macOS) and `windows/CHANGELOG.md` (Windows); a feature on one platform needs its counterpart on the other, unless it is OS-specific.
+- Add user-facing changes under `## [Unreleased]` in `CHANGELOG.md` (macOS) and `windows/CHANGELOG.md` (Windows) and `linux/CHANGELOG.md` (Linux); a feature on one platform needs its counterpart on the others, unless it is OS-specific.
 - Make sure `build` and `test` pass. For panel, editor or watcher changes, include the `measure.sh` output.
 - Say which macOS version you tested on.
 
