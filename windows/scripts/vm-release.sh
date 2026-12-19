@@ -367,7 +367,7 @@ cmd_build() {
   check_no_override
   check_out_name
   git cat-file -e "$SHA^{commit}" 2>/dev/null || die "$SHA is not a commit here"
-  out="${OUT:-$REPO/release/windows/$([ "$QA" = 1 ] && echo "qa-")$VERSION}"
+  out="${OUT:-$REPO/release/windows/$([ "$QA" = 1 ] && echo "qa-" || true)$VERSION}" # "|| true": the assignment's status is the substitution's, which set -e would take for a failure
   while [[ "$out" == */ && "$out" != / ]]; do out="${out%/}"; done
   [ ! -e "$out" ] || die "$out already exists (move it aside, e.g. mv '$out' '$out.stale-\$(date +%Y%m%d-%H%M%S)', then build again)"
   [ ! -e "$out.partial" ] || die "$out.partial already exists (left by a failed check: inspect it, then move it aside or remove it)"
