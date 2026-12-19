@@ -22,6 +22,8 @@ Open http://localhost:8080.
 
 `.github/workflows/pages.yml` uploads this folder to GitHub Pages on every push to `main` that touches `website/`. It also publishes `appcast.xml` from the repo root, which Sparkle auto-update needs: do not remove it.
 
+It also stages the Linux AppImage update feed: when `linux/update-feed.json` and `linux/update-feed.json.sig` exist in the repo, they are copied into the deployed site under `/linux/` (so the feed is at `/linux/update-feed.json`, with its `.sig` next to it). Both files or neither: if only one exists or one is empty, the job fails, and the JSON must be valid.
+
 One-time setup:
 
 1. Settings > Pages > Source = "GitHub Actions".
