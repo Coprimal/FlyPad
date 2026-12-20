@@ -13,8 +13,11 @@ namespace FlyPad.Float;
 /// One monitor. <see cref="WorkPixels"/> is its work area (without the taskbar) in physical screen pixels; DIP rects are
 /// those pixels divided by this monitor's <see cref="Scale"/>, so EdgeSnap's math stays inside one monitor's space.
 /// </summary>
-internal readonly record struct DisplayInfo(HMONITOR Handle, string Key, RECT WorkPixels, double Scale)
+internal readonly record struct DisplayInfo(HMONITOR Handle, string Key, RECT WorkPixels, double Scale, RECT MonitorPixels)
 {
+    /// <summary>Where the button may go, in DIPs: the whole monitor below the work area's top, the taskbar's strip included.</summary>
+    public ScreenRect ButtonLimit => EdgeSnap.ButtonArea(ToDips(MonitorPixels), WorkArea);
+
     /// <summary>The work area in DIPs.</summary>
     public ScreenRect WorkArea => ToDips(WorkPixels);
 
@@ -95,7 +98,7 @@ internal static class Displays
     };
 
     /// <summary>800x600 at 100 %, when Windows reports no monitor at all.</summary>
-    private static DisplayInfo Fallback => new(default, "", new RECT { right = 800, bottom = 600 }, 1);
+    private static DisplayInfo Fallback => new(default, "", new RECT { right = 800, bottom = 600 }, 1, new RECT { right = 800, bottom = 600 });
 
     private static DisplayInfo? At(Point point, MONITOR_FROM_FLAGS flags)
     {
@@ -113,7 +116,7 @@ internal static class Displays
         uint dpi = PInvoke.GetDpiForMonitor(monitor, MONITOR_DPI_TYPE.MDT_EFFECTIVE_DPI, out uint dpiX, out _).Succeeded && dpiX > 0
             ? dpiX
             : 96;
-        return new DisplayInfo(monitor, Key(info.szDevice.ToString()), info.monitorInfo.rcWork, dpi / 96.0);
+        return new DisplayInfo(monitor, Key(info.szDevice.ToString()), info.monitorInfo.rcWork, dpi / 96.0, info.monitorInfo.rcMonitor);
     }
 
     /// <summary>

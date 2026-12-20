@@ -25,6 +25,26 @@ public class EdgeSnapTests
     }
 
     [Fact]
+    public void AButtonCanSitInTheTaskbarStripAndStaysThere()
+    {
+        // The screen reaches 50 below the work area (a taskbar strip): y 0...800 in the macOS numbers.
+        var screen = new ScreenRect(100, 0, 1000, 800);
+        var limit = EdgeSnap.ButtonArea(screen, Visible);
+        Assert.Equal(new ScreenRect(116, 66, 968, 718), limit);
+
+        var spot = YUp(600, 20, 40, 40);
+        var dropped = EdgeSnap.Placement(spot, Visible, limit: limit);
+        Assert.True(dropped.YFraction < 0);
+        Assert.Equal(spot, EdgeSnap.ButtonFrame(dropped, ButtonSize, Visible, limit));
+
+        // Below the screen it is kept at the inset; the default placement is unchanged.
+        var low = EdgeSnap.Placement(YUp(600, -90, 40, 40), Visible, limit: limit);
+        Assert.Equal(limit.Bottom, EdgeSnap.ButtonFrame(low, ButtonSize, Visible, limit).Bottom);
+        Assert.Equal(EdgeSnap.ButtonFrame(ButtonPlacement.Default, ButtonSize, Visible),
+            EdgeSnap.ButtonFrame(ButtonPlacement.Default, ButtonSize, Visible, limit));
+    }
+
+    [Fact]
     public void ThePanelOpensTowardsTheScreensLargerHalf()
     {
         // Centre 400: a button at y 380 (centre 400) opens the panel below it, one at 300 above it.

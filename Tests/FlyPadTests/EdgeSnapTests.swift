@@ -21,6 +21,26 @@ private let buttonSize = CGSize(width: 40, height: 40)
             == CGRect(x: 116, y: 66, width: 40, height: 40))
     }
 
+    @Test func aButtonCanSitInTheDockStripAndStaysThere() {
+        // The screen reaches 50 below `visible` (a Dock strip): y 0...800.
+        let screen = CGRect(x: 100, y: 0, width: 1000, height: 800)
+        let limit = EdgeSnap.buttonArea(screen: screen, visible: visible)
+        #expect(limit == CGRect(x: 116, y: 16, width: 968, height: 718))
+
+        let dropped = EdgeSnap.placement(droppedFrame: CGRect(x: 600, y: 20, width: 40, height: 40), in: visible,
+                                         limit: limit)
+        #expect(dropped.yFraction < 0)
+        #expect(EdgeSnap.buttonFrame(for: dropped, buttonSize: buttonSize, in: visible, limit: limit)
+            == CGRect(x: 600, y: 20, width: 40, height: 40))
+
+        // Below the screen it is kept at the inset; the default placement is unchanged.
+        let low = EdgeSnap.placement(droppedFrame: CGRect(x: 600, y: -90, width: 40, height: 40), in: visible,
+                                     limit: limit)
+        #expect(EdgeSnap.buttonFrame(for: low, buttonSize: buttonSize, in: visible, limit: limit).minY == 16)
+        #expect(EdgeSnap.buttonFrame(for: .defaultPlacement, buttonSize: buttonSize, in: visible, limit: limit)
+            == EdgeSnap.buttonFrame(for: .defaultPlacement, buttonSize: buttonSize, in: visible))
+    }
+
     @Test func thePanelOpensTowardsTheScreensLargerHalf() {
         // Centre 400: a button at y 380 (centre 400) opens the panel below it, one at 300 above it.
         let upper = CGRect(x: 600, y: 380, width: 40, height: 40)

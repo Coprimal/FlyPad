@@ -48,28 +48,54 @@ public static class EdgeSnap
     /// <summary>The panel's size until the user resizes it, and after a double-click on the empty part of its tab row.</summary>
     public static readonly ScreenSize DefaultPanelSize = new(520, 420);
 
-    /// <summary>The button's frame for <paramref name="placement"/>, with both fractions clamped to 0...1.</summary>
-    public static ScreenRect ButtonFrame(ButtonPlacement placement, ScreenSize buttonSize, ScreenRect visible)
+    /// <summary>
+    /// Where the button may go on a display: all of <paramref name="screen"/> (the taskbar's or dock's strip included,
+    /// whichever side it is on) except the part above <paramref name="visible"/> (the top bar), <see cref="ScreenInset"/>
+    /// from the edges.
+    /// </summary>
+    public static ScreenRect ButtonArea(ScreenRect screen, ScreenRect visible) =>
+        new ScreenRect(screen.Left, visible.Top, screen.Width, screen.Bottom - visible.Top).Inset(ScreenInset);
+
+    /// <summary>
+    /// The button's frame for <paramref name="placement"/>. The fractions run along <paramref name="visible"/>'s track:
+    /// without <paramref name="limit"/> they are clamped to 0...1; with it they may go beyond (into the taskbar's strip) and
+    /// the frame is kept inside <paramref name="limit"/>.
+    /// </summary>
+    public static ScreenRect ButtonFrame(ButtonPlacement placement, ScreenSize buttonSize, ScreenRect visible,
+        ScreenRect? limit = null)
     {
-        var x = visible.Left + ScreenInset
-            + Math.Clamp(placement.XFraction, 0, 1) * TrackLength(visible.Width, buttonSize.Width);
-        var bottom = visible.Bottom - ScreenInset
-            - Math.Clamp(placement.YFraction, 0, 1) * TrackLength(visible.Height, buttonSize.Height);
-        return new ScreenRect(x, bottom - buttonSize.Height, buttonSize.Width, buttonSize.Height);
+        var fx = limit is null ? Math.Clamp(placement.XFraction, 0, 1) : placement.XFraction;
+        var fy = limit is null ? Math.Clamp(placement.YFraction, 0, 1) : placement.YFraction;
+        var x = visible.Left + ScreenInset + fx * TrackLength(visible.Width, buttonSize.Width);
+        var bottom = visible.Bottom - ScreenInset - fy * TrackLength(visible.Height, buttonSize.Height);
+        var frame = new ScreenRect(x, bottom - buttonSize.Height, buttonSize.Width, buttonSize.Height);
+        return limit is { } area ? Clamp(frame, area) : frame;
     }
 
     /// <summary>
     /// The placement for a button dropped at <paramref name="frame"/>: where it is, kept <see cref="ScreenInset"/> inside
-    /// <paramref name="visible"/>, on <paramref name="edge"/> (when null, the side <see cref="EdgeForButton"/> gives).
+    /// <paramref name="visible"/> (inside <paramref name="limit"/> when given), on <paramref name="edge"/> (when null, the
+    /// side <see cref="EdgeForButton"/> gives).
     /// </summary>
-    public static ButtonPlacement Placement(ScreenRect frame, ScreenRect visible, ButtonEdge? edge = null)
+    public static ButtonPlacement Placement(ScreenRect frame, ScreenRect visible, ButtonEdge? edge = null,
+        ScreenRect? limit = null)
     {
-        var xLength = TrackLength(visible.Width, frame.Width);
-        var yLength = TrackLength(visible.Height, frame.Height);
-        var x = xLength > 0 ? (frame.Left - (visible.Left + ScreenInset)) / xLength : 0;
-        var y = yLength > 0 ? (visible.Bottom - ScreenInset - frame.Bottom) / yLength : 0;
-        return new ButtonPlacement(Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1), edge ?? EdgeForButton(frame, visible));
+        var kept = limit is { } area ? Clamp(frame, area) : frame;
+        var xLength = TrackLength(visible.Width, kept.Width);
+        var yLength = TrackLength(visible.Height, kept.Height);
+        var x = xLength > 0 ? (kept.Left - (visible.Left + ScreenInset)) / xLength : 0;
+        var y = yLength > 0 ? (visible.Bottom - ScreenInset - kept.Bottom) / yLength : 0;
+        return limit is null
+            ? new ButtonPlacement(Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1), edge ?? EdgeForButton(kept, visible))
+            : new ButtonPlacement(x, y, edge ?? EdgeForButton(kept, visible));
     }
+
+    /// <summary><paramref name="frame"/> moved the least to sit inside <paramref name="area"/> (kept at its size).</summary>
+    public static ScreenRect Clamp(ScreenRect frame, ScreenRect area) => frame with
+    {
+        X = Math.Min(Math.Max(frame.X, area.Left), Math.Max(area.Right - frame.Width, area.Left)),
+        Y = Math.Min(Math.Max(frame.Y, area.Top), Math.Max(area.Bottom - frame.Height, area.Top)),
+    };
 
     /// <summary>The button's side of the panel for a button at <paramref name="button"/>: the panel opens towards the screen's larger half.</summary>
     public static ButtonEdge EdgeForButton(ScreenRect button, ScreenRect visible) =>

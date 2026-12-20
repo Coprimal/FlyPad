@@ -30,24 +30,45 @@ enum EdgeSnap {
     /// The panel's size until the user resizes it, and after a double-click on the empty part of its tab row.
     static let defaultPanelSize = CGSize(width: 520, height: 420)
 
-    /// The button's frame for `placement`, with both fractions clamped to 0...1.
-    static func buttonFrame(for placement: ButtonPlacement, buttonSize: CGSize, in visible: CGRect) -> CGRect {
-        let xTrack = track(min: visible.minX, max: visible.maxX, length: buttonSize.width)
-        let yTrack = track(min: visible.minY, max: visible.maxY, length: buttonSize.height)
-        let x = xTrack.start + min(max(placement.xFraction, 0), 1) * xTrack.length
-        let y = yTrack.start + min(max(placement.yFraction, 0), 1) * yTrack.length
-        return CGRect(x: x, y: y, width: buttonSize.width, height: buttonSize.height)
+    /// Where the button may go on a screen: all of `screen` (the Dock's strip included, whichever side it is on)
+    /// except the part above `visible` (the menu bar and the notch), `screenInset` from the edges.
+    static func buttonArea(screen: CGRect, visible: CGRect) -> CGRect {
+        CGRect(x: screen.minX, y: screen.minY, width: screen.width, height: visible.maxY - screen.minY)
+            .insetBy(dx: screenInset, dy: screenInset)
     }
 
-    /// The placement for a button dropped at `frame`: where it is, kept `screenInset` inside `visible`, on `edge` (when
-    /// nil, the side `edge(forButton:in:)` gives).
-    static func placement(droppedFrame frame: CGRect, in visible: CGRect, edge: ButtonEdge? = nil) -> ButtonPlacement {
-        let xTrack = track(min: visible.minX, max: visible.maxX, length: frame.width)
-        let yTrack = track(min: visible.minY, max: visible.maxY, length: frame.height)
-        let x = xTrack.length > 0 ? (frame.minX - xTrack.start) / xTrack.length : 0
-        let y = yTrack.length > 0 ? (frame.minY - yTrack.start) / yTrack.length : 0
-        return ButtonPlacement(xFraction: min(max(x, 0), 1), yFraction: min(max(y, 0), 1),
-                               edge: edge ?? Self.edge(forButton: frame, in: visible))
+    /// The button's frame for `placement`. The fractions run along `visible`'s track; without `limit` they are
+    /// clamped to 0...1, with it they may go beyond (into the Dock's strip) and the frame is kept inside `limit`.
+    static func buttonFrame(for placement: ButtonPlacement, buttonSize: CGSize, in visible: CGRect,
+                            limit: CGRect? = nil) -> CGRect {
+        let xTrack = track(min: visible.minX, max: visible.maxX, length: buttonSize.width)
+        let yTrack = track(min: visible.minY, max: visible.maxY, length: buttonSize.height)
+        let fx = limit == nil ? min(max(placement.xFraction, 0), 1) : placement.xFraction
+        let fy = limit == nil ? min(max(placement.yFraction, 0), 1) : placement.yFraction
+        let frame = CGRect(x: xTrack.start + fx * xTrack.length, y: yTrack.start + fy * yTrack.length,
+                           width: buttonSize.width, height: buttonSize.height)
+        return limit.map { clamp(frame, to: $0) } ?? frame
+    }
+
+    /// The placement for a button dropped at `frame`: where it is, kept `screenInset` inside `visible` (inside
+    /// `limit` when given), on `edge` (when nil, the side `edge(forButton:in:)` gives).
+    static func placement(droppedFrame frame: CGRect, in visible: CGRect, edge: ButtonEdge? = nil,
+                          limit: CGRect? = nil) -> ButtonPlacement {
+        let kept = limit.map { clamp(frame, to: $0) } ?? frame
+        let xTrack = track(min: visible.minX, max: visible.maxX, length: kept.width)
+        let yTrack = track(min: visible.minY, max: visible.maxY, length: kept.height)
+        let x = xTrack.length > 0 ? (kept.minX - xTrack.start) / xTrack.length : 0
+        let y = yTrack.length > 0 ? (kept.minY - yTrack.start) / yTrack.length : 0
+        return ButtonPlacement(xFraction: limit == nil ? min(max(x, 0), 1) : x,
+                               yFraction: limit == nil ? min(max(y, 0), 1) : y,
+                               edge: edge ?? Self.edge(forButton: kept, in: visible))
+    }
+
+    /// `frame` moved the least to sit inside `area` (kept at its size).
+    static func clamp(_ frame: CGRect, to area: CGRect) -> CGRect {
+        CGRect(x: min(max(frame.minX, area.minX), max(area.maxX - frame.width, area.minX)),
+               y: min(max(frame.minY, area.minY), max(area.maxY - frame.height, area.minY)),
+               width: frame.width, height: frame.height)
     }
 
     /// The button's side of the panel for a button at `button`: the panel opens towards the screen's larger half.

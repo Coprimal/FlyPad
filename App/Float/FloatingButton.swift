@@ -6,7 +6,7 @@ import os
 /// The floating button: a borderless, non-activating panel showing the logo on a light disc, on every Space and over
 /// full-screen apps. A press that moves less than `clickSlop` is a click (`onClick`); a longer one drags the button
 /// freely (`onDragStart` fires once), and on mouse-up it stays where it was dropped, kept inside the screen under the
-/// cursor (`EdgeSnap`), and saves the placement for that display (`Preferences`). It sits on the display it was last dropped
+/// cursor, Dock strip included (`EdgeSnap`), and saves the placement for that display (`Preferences`). It sits on the display it was last dropped
 /// on, or on the main display (bottom-right by default), and is re-placed when the screens change. A right click opens
 /// a menu with About FlyPad and Quit FlyPad.
 ///
@@ -128,7 +128,8 @@ final class FloatingButton: NSObject {
 
     private func apply(_ placement: ButtonPlacement, on screen: NSScreen) {
         let visible = screen.visibleFrame
-        let frame = EdgeSnap.buttonFrame(for: placement, buttonSize: Self.size, in: visible)
+        let frame = EdgeSnap.buttonFrame(for: placement, buttonSize: Self.size, in: visible,
+                                         limit: EdgeSnap.buttonArea(screen: screen.frame, visible: visible))
         panel.setFrame(frame, display: true)
         edge = placement.edge
         visibleFrame = visible
@@ -151,13 +152,12 @@ final class FloatingButton: NSObject {
         onDragStart?()
     }
 
-    /// Follows the cursor, kept inside the visible frame of the screen under it. Also used while the panel's tab row
-    /// moves the panel (`PanelController`).
+    /// Follows the cursor, kept inside the screen under it, Dock strip included, below the menu bar. Also used while
+    /// the panel's tab row moves the panel (`PanelController`).
     func drag(to origin: CGPoint) {
         var frame = CGRect(origin: origin, size: Self.size)
-        if let visible = screenUnderCursor()?.visibleFrame {
-            frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
-            frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+        if let screen = screenUnderCursor() {
+            frame = EdgeSnap.clamp(frame, to: EdgeSnap.buttonArea(screen: screen.frame, visible: screen.visibleFrame))
         }
         panel.setFrameOrigin(frame.origin)
     }
@@ -166,7 +166,9 @@ final class FloatingButton: NSObject {
     /// nil, the side facing the screen's middle), and saves the placement for that display.
     func drop(edge: ButtonEdge? = nil) {
         guard let screen = screenUnderCursor() ?? NSScreen.screens.first else { return }
-        let placement = EdgeSnap.placement(droppedFrame: panel.frame, in: screen.visibleFrame, edge: edge)
+        let visible = screen.visibleFrame
+        let placement = EdgeSnap.placement(droppedFrame: panel.frame, in: visible, edge: edge,
+                                           limit: EdgeSnap.buttonArea(screen: screen.frame, visible: visible))
         if let uuid = screen.displayUUID {
             Preferences.setButtonPlacement(placement, forDisplay: uuid)
         }

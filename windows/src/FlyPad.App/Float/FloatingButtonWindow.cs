@@ -18,7 +18,7 @@ namespace FlyPad.Float;
 /// The button: a borderless layered popup (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, MA_NOACTIVATE) showing the
 /// logo on a light disc, 44x44 DIPs at its monitor's scale. A press never takes the foreground. A press that moves less
 /// than <see cref="ClickSlop"/> is a click (<see cref="Clicked"/>); a longer one drags it freely, and on release it stays
-/// where it was dropped, kept inside the work area under the cursor (EdgeSnap), and saves the placement for that display
+/// where it was dropped, kept inside the monitor under the cursor, taskbar's strip included (EdgeSnap), and saves the placement for that display
 /// key. It sits on the display it was last dropped on, else the primary one (bottom-right by default), and is placed
 /// again when the monitors, their scale or the work area change. A tool window shows on every virtual desktop. A right
 /// click opens a menu with About FlyPad and Quit FlyPad. UI thread only.
@@ -156,7 +156,7 @@ internal sealed class FloatingButtonWindow : IDisposable
 
     private void Apply(ButtonPlacement placement, DisplayInfo display)
     {
-        ScreenRect frame = EdgeSnap.ButtonFrame(placement, new ScreenSize(Size, Size), display.WorkArea);
+        ScreenRect frame = EdgeSnap.ButtonFrame(placement, new ScreenSize(Size, Size), display.WorkArea, display.ButtonLimit);
         RECT pixels = display.ToPixels(frame);
         Edge = placement.Edge;
         _display = display;
@@ -202,7 +202,7 @@ internal sealed class FloatingButtonWindow : IDisposable
     }
 
     /// <summary>
-    /// Follows the cursor, kept inside the work area of <paramref name="display"/>. Also used while the panel's tab row
+    /// Follows the cursor, kept inside <paramref name="display"/> (the taskbar's strip included). Also used while the panel's tab row
     /// moves the panel (<see cref="PanelController"/>); <paramref name="x"/> and <paramref name="y"/> are in its DIPs.
     /// </summary>
     public void DragTo(double x, double y, DisplayInfo display) => MoveClamped(display.Pixels(x), display.Pixels(y), display);
@@ -210,9 +210,9 @@ internal sealed class FloatingButtonWindow : IDisposable
     private void MoveClamped(int x, int y, DisplayInfo display)
     {
         int size = display.Pixels(Size);
-        RECT work = display.WorkPixels;
-        x = Math.Clamp(x, work.left, Math.Max(work.left, work.right - size));
-        y = Math.Clamp(y, work.top, Math.Max(work.top, work.bottom - size));
+        RECT limit = display.ToPixels(display.ButtonLimit);
+        x = Math.Clamp(x, limit.left, Math.Max(limit.left, limit.right - size));
+        y = Math.Clamp(y, limit.top, Math.Max(limit.top, limit.bottom - size));
         _display = display;
         _moving = true;
         PInvoke.SetWindowPos(_window.Handle, HWND.HWND_TOPMOST, x, y, 0, 0,
@@ -220,7 +220,7 @@ internal sealed class FloatingButtonWindow : IDisposable
     }
 
     /// <summary>
-    /// Stays where it is, kept <see cref="EdgeSnap.ScreenInset"/> inside the work area under the cursor, on
+    /// Stays where it is, kept <see cref="EdgeSnap.ScreenInset"/> inside the monitor under the cursor, on
     /// <paramref name="edge"/> of the panel (null: the side facing the screen's middle), and saves the placement for that
     /// display.
     /// </summary>
@@ -231,7 +231,7 @@ internal sealed class FloatingButtonWindow : IDisposable
         DisplayInfo display = Displays.UnderCursor()
             ?? Displays.Nearest(new Point((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2));
         var frame = new ScreenRect(rect.left / display.Scale, rect.top / display.Scale, Size, Size);
-        ButtonPlacement placement = EdgeSnap.Placement(frame, display.WorkArea, edge);
+        ButtonPlacement placement = EdgeSnap.Placement(frame, display.WorkArea, edge, display.ButtonLimit);
         if (display.Key.Length > 0) _settings.Update(settings => settings.WithButtonPlacement(placement, display.Key));
         Apply(placement, display);
     }

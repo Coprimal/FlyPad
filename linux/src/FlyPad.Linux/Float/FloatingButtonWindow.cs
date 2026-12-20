@@ -8,8 +8,8 @@ namespace FlyPad.Linux.Float;
 /// <summary>
 /// The button: a 44x44 round ARGB window with the logo (a static image) that never takes the keyboard focus. A press
 /// that moves less than <see cref="ClickSlop"/> logical px is a click (<see cref="Clicked"/>); a longer one drags it, and
-/// on release it stays where it was dropped, kept <see cref="EdgeSnap.ScreenInset"/> inside the work area under the
-/// pointer (EdgeSnap), and saves the placement for that monitor's key. It sits on the monitor it was last dropped on, else
+/// on release it stays where it was dropped, kept <see cref="EdgeSnap.ScreenInset"/> inside the monitor under the
+/// pointer, panel's strip included (EdgeSnap), and saves the placement for that monitor's key. It sits on the monitor it was last dropped on, else
 /// the first one (bottom-right by default), and is placed again when the monitors change. Mac: App/Float/FloatingButton.swift;
 /// Windows: App/Float/FloatingButtonWindow.cs. UI thread only.
 /// </summary>
@@ -144,7 +144,7 @@ internal sealed class FloatingButtonWindow
 
     private void Apply(ButtonPlacement placement, DisplayInfo display)
     {
-        var frame = EdgeSnap.ButtonFrame(placement, new ScreenSize(Size, Size), display.WorkArea);
+        var frame = EdgeSnap.ButtonFrame(placement, new ScreenSize(Size, Size), display.WorkArea, display.ButtonLimit);
         Edge = placement.Edge;
         _display = display;
         _last = frame;
@@ -171,14 +171,13 @@ internal sealed class FloatingButtonWindow
     }
 
     /// <summary>
-    /// Follows the pointer, kept inside the work area of <paramref name="display"/>. Also used while the panel's tab row
+    /// Follows the pointer, kept inside <paramref name="display"/> (the taskbar's strip included, below the top bar). Also used while the panel's tab row
     /// moves the panel (<see cref="PanelController"/>); <paramref name="x"/> and <paramref name="y"/> are logical px.
     /// </summary>
     public void DragTo(double x, double y, DisplayInfo display)
     {
-        var work = display.WorkArea;
-        x = Math.Clamp(x, work.Left, Math.Max(work.Left, work.Right - Size));
-        y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - Size));
+        var kept = EdgeSnap.Clamp(new ScreenRect(x, y, Size, Size), display.ButtonLimit);
+        (x, y) = (kept.X, kept.Y);
         _display = display;
         _moving = true;
         _last = new ScreenRect(x, y, Size, Size);
@@ -186,7 +185,7 @@ internal sealed class FloatingButtonWindow
     }
 
     /// <summary>
-    /// Stays where it is, kept <see cref="EdgeSnap.ScreenInset"/> inside the work area under the pointer, on
+    /// Stays where it is, kept <see cref="EdgeSnap.ScreenInset"/> inside the monitor under the pointer, on
     /// <paramref name="edge"/> of the panel (null: the side facing the screen's middle), and saves the placement for that monitor.
     /// </summary>
     public void Drop(ButtonEdge? edge = null)
@@ -194,7 +193,7 @@ internal sealed class FloatingButtonWindow
         _moving = false;
         var display = Displays.UnderPointer();
         var frame = Frame;
-        var placement = EdgeSnap.Placement(frame, display.WorkArea, edge);
+        var placement = EdgeSnap.Placement(frame, display.WorkArea, edge, display.ButtonLimit);
         if (display.Key.Length > 0) _settings.Update(settings => settings.WithButtonPlacement(placement, display.Key));
         Apply(placement, display);
     }

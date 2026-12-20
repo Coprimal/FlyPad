@@ -10,7 +10,11 @@ namespace FlyPad.Linux.Windowing;
 /// both in the one logical space all monitors share (X px / <see cref="Scale"/>). <see cref="Key"/> is empty when GDK
 /// gave no connector and model: such a monitor's placement is never saved.
 /// </summary>
-internal readonly record struct DisplayInfo(string Key, ScreenRect Bounds, ScreenRect WorkArea, double Scale);
+internal readonly record struct DisplayInfo(string Key, ScreenRect Bounds, ScreenRect WorkArea, double Scale)
+{
+    /// <summary>Where the button may go: the whole monitor below the top bar, the panel's strip included.</summary>
+    public ScreenRect ButtonLimit => EdgeSnap.ButtonArea(Bounds, WorkArea);
+}
 
 /// <summary>
 /// The monitors, from GDK's list (geometry x scale factor = X px) and the root window's <c>_NET_WORKAREA</c>, and the
