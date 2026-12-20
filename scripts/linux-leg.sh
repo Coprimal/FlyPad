@@ -186,8 +186,18 @@ preflight() {
     sub(/^started_vm=/, "") { ours[$0] = 1 }
     sub(/^linux VM: /, "") && $2 != "stopped" && $2 != "suspended" && !($1 in ours) { print $1 }' <<<"$status")"
   if [ -n "$foreign" ]; then
-    echo "error: a Linux VM runs without the Linux lock (${foreign//$'\n'/, }): its owner has to stop it;" \
-      "then re-run /cf-ship, or pass --no-linux" >&2
+    # VMPal's status shows who controls the input, not a running `vmpal exec`: it cannot tell an idle VM from one in
+    # the middle of a build, so the VM is never stopped here. Name it and say how it looks, for the person who decides.
+    local id name state detail=""
+    while read -r id; do
+      [ -n "$id" ] || continue
+      name="$(vmpal_cli list --json 2>/dev/null | jq -r --arg id "$id" '.vms[] | select(.id == $id) | .name // empty' 2>/dev/null || true)"
+      state="$(vmpal_cli status "$id" --json 2>/dev/null | jq -r '"controller \(.controller), mask \(.mask.state)"' 2>/dev/null || true)"
+      detail+="${detail:+; }${name:-$id} ($id; ${state:-status unreadable})"
+    done <<<"$foreign"
+    echo "error: a Linux VM runs without the Linux lock: $detail." \
+      "Nobody holds its input, but VMPal cannot show a running command, so check that nothing uses it, stop it" \
+      "(vmpal stop <name>), then re-run /cf-ship, or pass --no-linux" >&2
     exit 76
   fi
 

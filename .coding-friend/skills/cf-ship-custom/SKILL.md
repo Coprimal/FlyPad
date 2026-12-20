@@ -207,7 +207,7 @@ scripts/linux-leg.sh preflight; echo "linux preflight: exit $?"
     killed or still runs; add: "if no /cf-ship runs any more, free it with `scripts/linux-leg.sh
     finish vA.B.C vA.B.C --no-attach` (the tag exists; it keeps the packages) or
     `scripts/linux-leg.sh abort vA.B.C` (it does not)". Never run either yourself here.
-  - `76`, `error: a Linux VM runs without the Linux lock (<id>)` → stop with that line: its owner
+  - `76`, `error: a Linux VM runs without the Linux lock: <name> (<id>; controller …, mask …)` → stop with that line (VMPal's status cannot show a running command, so never judge the VM idle and stop it yourself): its owner
     has to stop that VM, then /cf-ship again, or `--no-linux`. Never stop it yourself.
   - `1` → not ready: stop with its `error:` line (and the lines above it when it says "see above")
     and "fix it (docs/RELEASING.md §4.0), then run /cf-ship again, or /cf-ship --no-linux". Cases:
