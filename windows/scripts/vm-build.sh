@@ -167,6 +167,22 @@ fi
 # Readiness, before any copy. Each check fails closed: a missing field is not ready.
 [ -d /Volumes/Thi2TB ] || not_ready "/Volumes/Thi2TB is not mounted (the VM lives on it)"
 
+# `vmpal start --wait` returns once the VM can run commands, but VMPal Tools reconnect a little later (the sign-in
+# finishes): a command started in that window dies with "VMPal Tools disconnected before reporting the result" (exit
+# 125, outcome unknown), or "Cannot launch command". So wait until Windows has been up for SETTLE_SECONDS.
+SETTLE_SECONDS=75
+wait_settled() {
+  local i up
+  for i in $(seq 1 40); do
+    up="$("${VMPAL[@]}" exec "$VM" --timeout 30 -- powershell.exe -NoProfile -NonInteractive -Command \
+      '[int]((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds' 2>/dev/null |
+      tr -d '\r\n ')" || up=""
+    if [[ $up =~ ^[0-9]+$ ]] && [ "$up" -ge "$SETTLE_SECONDS" ]; then return 0; fi
+    sleep 5
+  done
+  not_ready "$VM did not settle after its start"
+}
+
 # status fails on a VM that isn't running; info says its state either way.
 info=$("${VMPAL[@]}" info "$VM" --json) || not_ready "$VM not found or VMPal not running"
 state=$(jq -r '.state // ""' <<<"$info") || not_ready "$VM info is not JSON"
@@ -181,6 +197,7 @@ case "$state" in
     [ -z "$(tail -c 1 "$lock")" ] || echo >>"$lock"
     echo "started_vm=$VM" >>"$lock"
     "${VMPAL[@]}" start "$VM" --wait || not_ready "$VM did not start"
+    wait_settled
     ;;
   paused) not_ready "$VM is paused (resume it, or stop it)" ;;
   *) busy "$VM is $state" ;;
