@@ -340,6 +340,172 @@ body {
 }
 
 /* ---------------------------------------------------------------------------
+ * Find and replace (src/find.ts): VS Code's find widget, floating at the top right over the text.
+ * Matches: prosemirror-search's classes in WYSIWYG text, findHighlight's in CodeMirror views. */
+
+:root {
+  --flypad-find-match: rgba(255, 200, 0, 0.35);
+  --flypad-find-current: rgba(255, 140, 0, 0.55);
+}
+
+html.dark {
+  --flypad-find-match: rgba(255, 200, 0, 0.25);
+  --flypad-find-current: rgba(255, 140, 0, 0.5);
+}
+
+#editor .ProseMirror-search-match,
+#editor .flypad-find-match {
+  background: var(--flypad-find-match);
+  border-radius: 2px;
+}
+
+#editor .ProseMirror-active-search-match,
+#editor .flypad-find-current {
+  background: var(--flypad-find-current);
+  outline: 1px solid var(--flypad-find-current);
+}
+
+.flypad-find {
+  position: fixed;
+  top: 8px;
+  right: 16px;
+  z-index: 100;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  box-sizing: border-box;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--crepe-color-surface);
+  box-shadow: var(--crepe-shadow-2);
+  color: var(--flypad-text);
+  font-family: var(--flypad-font);
+  font-size: 12px;
+}
+
+.flypad-find[hidden] {
+  display: none;
+}
+
+.flypad-find-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.flypad-find-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.flypad-find-row[hidden] {
+  display: none;
+}
+
+.flypad-find-field {
+  display: flex;
+  align-items: center;
+  width: 220px;
+  min-width: 0;
+  flex-shrink: 1;
+  height: 24px;
+  padding: 0 2px 0 6px;
+  box-sizing: border-box;
+  border-radius: 5px;
+  background: var(--crepe-color-surface-low);
+  border: 1px solid transparent;
+}
+
+.flypad-find-field:focus-within {
+  border-color: var(--flypad-accent);
+}
+
+.flypad-find-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.flypad-find-input[aria-invalid] {
+  color: var(--crepe-color-error);
+}
+
+.flypad-find button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 20px;
+  min-width: 20px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+}
+
+.flypad-find button:hover:not(:disabled) {
+  background: var(--crepe-color-hover);
+}
+
+.flypad-find button:disabled {
+  opacity: 0.4;
+}
+
+.flypad-find button:focus-visible {
+  outline: 1px solid var(--flypad-accent);
+}
+
+.flypad-find .flypad-find-option {
+  min-width: 22px;
+  font-family: var(--flypad-font-code);
+  font-size: 11px;
+  color: var(--flypad-text-secondary);
+}
+
+.flypad-find .flypad-find-option[aria-pressed='true'] {
+  background: var(--crepe-color-selected);
+  color: var(--flypad-accent);
+}
+
+.flypad-find .flypad-find-expand {
+  height: 24px;
+}
+
+.flypad-find .flypad-find-expand svg {
+  transition: transform 0.15s ease;
+}
+
+.flypad-find .flypad-find-expand[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+.flypad-find-count {
+  min-width: 64px;
+  padding: 0 4px;
+  color: var(--flypad-text-secondary);
+  white-space: nowrap;
+}
+
+.flypad-find-count.flypad-find-none {
+  color: var(--crepe-color-error);
+}
+
+.flypad-find .flypad-find-text-button {
+  padding: 0 6px;
+}
+
+/* ---------------------------------------------------------------------------
  * Reduce Motion: nothing slides, turns or scales; the opacity fades stay. Crepe slides its drop
  * cursor between blocks (`transition: all`), turns the language chevron and scales
  * the search panel's check mark in. */
@@ -350,7 +516,8 @@ body {
   }
 
   #editor .milkdown .milkdown-code-block .tools .language-button .expand-icon,
-  #editor .milkdown .milkdown-code-block .cm-panel > label input[type='checkbox']::before {
+  #editor .milkdown .milkdown-code-block .cm-panel > label input[type='checkbox']::before,
+  .flypad-find .flypad-find-expand svg {
     transition: none;
   }
 }

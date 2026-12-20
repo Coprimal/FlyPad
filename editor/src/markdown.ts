@@ -1,5 +1,6 @@
 // The WYSIWYG Markdown editor: Crepe built with only the features FlyPad uses (no Latex/KaTeX,
-// ImageBlock, TopBar, AI or the toolbar over a selection), the edit gate, and the serialisation mitigation.
+// ImageBlock, TopBar, AI or the toolbar over a selection), the edit gate, the serialisation mitigation,
+// and the search state of the find widget (src/find.ts).
 import { languages } from '@codemirror/language-data'
 import { gutters } from '@codemirror/view'
 import { remarkStringifyOptionsCtx, transactionOriginMeta } from '@milkdown/kit/core'
@@ -8,6 +9,7 @@ import { Plugin, PluginKey, type Transaction } from '@milkdown/kit/prose/state'
 import { uploadConfig } from '@milkdown/kit/plugin/upload'
 import { remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark'
 import { $prose } from '@milkdown/kit/utils'
+import { search } from 'prosemirror-search'
 import { CrepeBuilder } from '@milkdown/crepe/builder'
 import { blockEdit } from '@milkdown/crepe/feature/block-edit'
 import { codeMirror } from '@milkdown/crepe/feature/code-mirror'
@@ -17,7 +19,7 @@ import { listItem } from '@milkdown/crepe/feature/list-item'
 import { placeholder } from '@milkdown/crepe/feature/placeholder'
 import { table } from '@milkdown/crepe/feature/table'
 import { blockWrap } from './block-wrap'
-import { codeTheme } from './code'
+import { codeTheme, findHighlight, findHooks } from './code'
 
 /// Origin (transactionOriginMeta) of every change FlyPad makes itself, e.g.
 /// `editor.action(setMarkdown(text, { origin: FLYPAD_ORIGIN }))`. Such changes never count as edits.
@@ -160,6 +162,20 @@ function noUploads(ctx: Ctx) {
   ctx.update(uploadConfig.key, (prev) => ({ ...prev, uploader: async () => [] }))
 }
 
+/// prosemirror-search's query and highlights, and a watcher that tells the find widget about text and selection changes.
+const findSearch = $prose(() => search())
+const findWatch = $prose(
+  () =>
+    new Plugin({
+      key: new PluginKey('flypad-find-watch'),
+      view: () => ({
+        update(view, previous) {
+          if (view.state.doc !== previous.doc || !view.state.selection.eq(previous.selection)) findHooks.changed?.()
+        },
+      }),
+    }),
+)
+
 export interface MarkdownEditor {
   crepe: CrepeBuilder
   gate: EditGate
@@ -179,7 +195,7 @@ export async function createMarkdownEditor(
   // preserveSource: getMarkdown() keeps the text (and line breaks) of every block the user did not
   // change, so a first edit no longer renumbers lists, rewrites `---` or re-pads tables.
   const crepe = new CrepeBuilder({ root, defaultValue: markdown, preserveSource: true })
-  crepe.editor.config(markdownStyleConfig(detectMarkdownStyle(markdown))).config(noUploads).use(plugin)
+  crepe.editor.config(markdownStyleConfig(detectMarkdownStyle(markdown))).config(noUploads).use(plugin).use(findSearch).use(findWatch)
   crepe
     .addFeature(cursor)
     .addFeature(listItem)
@@ -187,7 +203,7 @@ export async function createMarkdownEditor(
     .addFeature(blockEdit)
     .addFeature(placeholder)
     // The gutter is transparent over the block's tint (style.css): it scrolls along so no text shows under it.
-    .addFeature(codeMirror, { languages, theme: codeTheme(dark), extensions: [...blockWrap, gutters({ fixed: false })] })
+    .addFeature(codeMirror, { languages, theme: codeTheme(dark), extensions: [...blockWrap, gutters({ fixed: false }), findHighlight] })
     .addFeature(table)
   try {
     // Without Milkdown's preserve-empty-line plugin an empty paragraph is saved as a blank line, not

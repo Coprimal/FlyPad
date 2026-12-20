@@ -99,6 +99,14 @@ async function hostReply(page, id) {
   return handle.jsonValue()
 }
 
+// The find widget's count text, once the frame after a change has drawn it.
+async function findCount(page) {
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  return page.locator('.flypad-find-count').textContent()
+}
+
+const toggleKey = (letter) => (process.platform === 'darwin' ? `Meta+Alt+${letter}` : `Alt+${letter}`)
+
 const cases = [
   {
     name: 'the language list stays inside the page (right-aligned, short, above the chip near the bottom)',
@@ -477,6 +485,113 @@ const cases = [
       await link.click({ modifiers: ['Meta'] })
       const sent = await outbox(page, 'openLink')
       assert(sent.length === 1 && sent[0].url === 'https://example.com', `Cmd-click openLink: ${JSON.stringify(sent)}`)
+    },
+  },
+  {
+    name: 'find in WYSIWYG counts prose and code block matches; Replace All is sent as an edit',
+    async run(page) {
+      await open(page, 't', markdownTab('Foo here\n\n```js\nlet foo = 1\n```\n\nfoo end\n'))
+      // From inside a code block: the page's widget opens, not CodeMirror's own search panel.
+      await page.locator('.milkdown-code-block .cm-content').click()
+      await page.keyboard.press('ControlOrMeta+f')
+      await page.locator('.flypad-find .flypad-find-input').first().waitFor({ state: 'visible', timeout: 5000 })
+      assert((await page.locator('.cm-panel.cm-search').count()) === 0, 'CodeMirror opened its own search panel')
+      await page.keyboard.type('foo')
+      assert((await findCount(page)).endsWith('of 3'), `count: ${await findCount(page)}`)
+      const inBlock = await page.locator('.milkdown-code-block .flypad-find-match').count()
+      assert(inBlock === 1, `code block highlights: ${inBlock}`)
+      await page.keyboard.press(toggleKey('c'))
+      assert((await findCount(page)).endsWith('of 2'), `Match Case count: ${await findCount(page)}`)
+      await page.keyboard.press(toggleKey('c'))
+      await page.locator('.flypad-find-expand').click()
+      await page.locator('.flypad-find-replace-row .flypad-find-input').fill('bar')
+      await page.locator('.flypad-find [data-action="replaceAll"]').click()
+      const pending = await flush(page, 't')
+      assert(pending.length === 1 && pending[0].rev === 1, `flush: ${JSON.stringify(pending)}`)
+      const text = pending[0].text
+      assert(!/foo/i.test(text) && text.includes('let bar = 1') && text.includes('bar end'), `text: ${JSON.stringify(text)}`)
+    },
+  },
+  {
+    name: 'find in WYSIWYG: F3 from the text keeps moving past a match in a code block',
+    async run(page) {
+      await open(page, 't', markdownTab('foo one\n\n```\nfoo two\n```\n\nfoo three\n\nfoo four\n'))
+      await page.locator('.ProseMirror > p').first().click()
+      await page.keyboard.press('ControlOrMeta+f')
+      await page.keyboard.type('foo')
+      await page.keyboard.press('Escape')
+      // The text has the focus again; reopen without focus in the field, then step with F3 from the text.
+      await page.keyboard.press('ControlOrMeta+f')
+      await page.locator('.milkdown-code-block .cm-content').click()
+      const seen = []
+      for (let i = 0; i < 4; i++) {
+        await page.keyboard.press('F3')
+        seen.push(await findCount(page))
+      }
+      assert(new Set(seen).size === 4, `F3 counts: ${JSON.stringify(seen)}`)
+    },
+  },
+  {
+    name: 'find in a code tab: Whole Word and Match Case narrow the count; Replace is sent as an edit',
+    async run(page) {
+      await open(page, 't', codeTab('Foo foo food\n', 'a.txt'))
+      await page.locator('.cm-content').click()
+      await page.keyboard.press('ControlOrMeta+f')
+      await page.keyboard.type('foo')
+      assert((await findCount(page)) === '1 of 3', `count: ${await findCount(page)}`)
+      await page.keyboard.press(toggleKey('w'))
+      assert((await findCount(page)).endsWith('of 2'), `Whole Word count: ${await findCount(page)}`)
+      // Without Regular Expression the text is literal: \t is a backslash and a t, not a tab.
+      await page.locator('.flypad-find .flypad-find-input').first().fill('\\t')
+      assert((await findCount(page)) === 'No results', `literal count: ${await findCount(page)}`)
+      await page.locator('.flypad-find .flypad-find-input').first().fill('foo')
+      await page.keyboard.press(toggleKey('c'))
+      assert((await findCount(page)) === '1 of 1', `Match Case count: ${await findCount(page)}`)
+      await page.locator('.flypad-find-expand').click()
+      await page.locator('.flypad-find-replace-row .flypad-find-input').fill('X')
+      await page.keyboard.press('Enter')
+      const pending = await flush(page, 't')
+      assert(pending.length === 1 && pending[0].text === 'Foo X food\n' && pending[0].rev === 1, `flush: ${JSON.stringify(pending)}`)
+    },
+  },
+  {
+    name: 'find in a code tab still replaces after the host replaces the text with other line breaks',
+    async run(page) {
+      await open(page, 't', codeTab('foo a\nfoo b\n', 'a.txt'))
+      await page.locator('.cm-content').click()
+      await page.keyboard.press('ControlOrMeta+f')
+      await page.keyboard.type('foo')
+      await page.locator('.flypad-find-expand').click()
+      await page.locator('.flypad-find-replace-row .flypad-find-input').fill('X')
+      await page.evaluate(() => window.flypad.replace('t', 'foo a\r\nfoo b\r\n', 5))
+      await page.locator('.flypad-find-replace-row .flypad-find-input').press('Enter')
+      await page.locator('.flypad-find-replace-row .flypad-find-input').press('Enter')
+      assert((await page.locator('.cm-panel.cm-search').count()) === 0, 'CodeMirror opened its own search panel')
+      const pending = await flush(page, 't')
+      assert(pending.length === 1 && pending[0].text.includes('X') && pending[0].text.includes('\r\n'), `flush: ${JSON.stringify(pending)}`)
+    },
+  },
+  {
+    name: 'Esc closes the find widget and its highlights (code blocks too) without posting escape; the next Esc posts it',
+    async run(page) {
+      await open(page, 't', markdownTab('Text\n\n```\nText\n```\n'))
+      await page.locator('.ProseMirror > p').first().click()
+      await page.keyboard.press('ControlOrMeta+f')
+      await page.keyboard.type('text')
+      assert((await findCount(page)).endsWith('of 2'), `count: ${await findCount(page)}`)
+      assert((await page.locator('.milkdown-code-block .flypad-find-match').count()) === 1, 'no code block highlight')
+      await page.keyboard.press('Escape')
+      assert(await page.locator('.flypad-find').isHidden(), 'the widget is still open')
+      await findCount(page)
+      const left = await page.locator('.flypad-find-match, .ProseMirror-search-match').count()
+      assert(left === 0, `highlights left after close: ${left}`)
+      assert((await outbox(page, 'escape')).length === 0, 'Esc in the widget posted escape')
+      const found = (await outbox(page, 'find')).map((m) => m.open)
+      assert(JSON.stringify(found) === '[true,false]', `find messages: ${JSON.stringify(found)}`)
+      // The focus went back to the current match, in the code block, where CodeMirror's Esc only collapses it.
+      await page.locator('.ProseMirror > p').first().click()
+      await page.keyboard.press('Escape')
+      assert((await outbox(page, 'escape')).length === 1, 'the second Esc posted no escape')
     },
   },
 ]

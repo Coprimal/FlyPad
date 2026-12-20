@@ -1,17 +1,74 @@
-// The CodeMirror 6 editor for code tabs and for Markdown Source mode.
+// The CodeMirror 6 editor for code tabs and for Markdown Source mode, and the find highlight that it shares
+// with the WYSIWYG editor's code blocks.
 // Only a transaction with a user event and without the FlyPad "remote" annotation counts as an edit,
 // and the text keeps its line breaks byte-exact (EditorState.lineSeparator detected from the text).
 import { defaultKeymap, history, historyKeymap, indentWithTab, toggleBlockComment, toggleComment } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { bracketMatching, defaultHighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
-import { searchKeymap } from '@codemirror/search'
+import { search, searchKeymap } from '@codemirror/search'
 import { oneDark } from '@codemirror/theme-one-dark'
-import { Annotation, Compartment, EditorState, type Extension, type StateCommand, Text, Transaction } from '@codemirror/state'
-import { type Command, EditorView, gutters, keymap, lineNumbers } from '@codemirror/view'
+import { Annotation, Compartment, EditorState, type Extension, RangeSetBuilder, StateEffect, type StateCommand, Text, Transaction } from '@codemirror/state'
+import { type Command, Decoration, type DecorationSet, EditorView, gutters, keymap, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 
 /// Marks every change FlyPad makes itself (opening, replacing, reconfiguring). Never an edit.
 export const remote = Annotation.define<boolean>()
+
+// ---------------------------------------------------------------------------
+// Find highlight (src/find.ts): the matches of the find widget's query in a CodeMirror view, a code tab or a
+// WYSIWYG code block. @codemirror/search highlights only while its own panel is open, and ProseMirror's
+// decorations do not reach into a code block's CodeMirror, so the active find adapter gives the ranges here.
+
+export interface FindRange {
+  from: number
+  to: number
+}
+
+export const findHooks = {
+  /// The matches in `view` and the current one, or null when the find widget has nothing for it.
+  ranges: null as ((view: EditorView) => { matches: readonly FindRange[]; current: FindRange | null } | null) | null,
+  /// Called after a change of text or selection in any editor (CodeMirror here, ProseMirror in markdown.ts).
+  changed: null as (() => void) | null,
+}
+
+/// Rebuilds a view's find highlight (dispatched with the effect only).
+export const refreshFind = StateEffect.define<null>()
+
+const findMatch = Decoration.mark({ class: 'flypad-find-match' })
+const findCurrent = Decoration.mark({ class: 'flypad-find-match flypad-find-current' })
+
+function findDecorations(view: EditorView): DecorationSet {
+  const ranges = findHooks.ranges?.(view)
+  if (!ranges) return Decoration.none
+  const length = view.state.doc.length
+  const builder = new RangeSetBuilder<Decoration>()
+  for (const range of ranges.matches) {
+    // A code block's ranges may be a frame behind its text (ProseMirror is updated after CodeMirror).
+    if (range.to > length) break
+    const current = ranges.current != null && range.from === ranges.current.from && range.to === ranges.current.to
+    builder.add(range.from, range.to, current ? findCurrent : findMatch)
+  }
+  return builder.finish()
+}
+
+export const findHighlight = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet
+    constructor(view: EditorView) {
+      this.decorations = findDecorations(view)
+      // A code block's CodeMirror is created before it is in the page, where its ranges cannot be found yet (and
+      // again when it scrolls back into view): the widget redraws it on the next frame.
+      findHooks.changed?.()
+    }
+    update(update: ViewUpdate) {
+      if (update.docChanged || update.transactions.some((tr) => tr.effects.some((effect) => effect.is(refreshFind)))) {
+        this.decorations = findDecorations(update.view)
+      }
+      if (update.docChanged || update.selectionSet) findHooks.changed?.()
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+)
 
 export type CodeMode = 'code' | 'source'
 
@@ -89,7 +146,11 @@ export function createCodeEditor(parent: HTMLElement, options: CodeEditorOptions
     history(),
     bracketMatching(),
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+    // Mod-F, F3 and Mod-G never get here: the page's find widget (src/find.ts) takes them first. The rest of the
+    // search keys stay (select next occurrence, go to line). `search` keeps the query the widget sets.
     keymap.of([...editKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+    search(),
+    findHighlight,
     wrapCompartment.of(wrap),
     languageCompartment.of(language),
     themeCompartment.of(theme),

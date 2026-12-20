@@ -15,6 +15,7 @@ import { editorViewCtx } from '@milkdown/kit/core'
 import { TextSelection } from '@milkdown/kit/prose/state'
 import { setMarkdown } from '@milkdown/kit/utils'
 import { codeTheme, createCodeEditor, type CodeEditor } from './code'
+import { codeAdapter, type FindAdapter, installFind, proseAdapter } from './find'
 import { createMarkdownEditor, FLYPAD_ORIGIN, type MarkdownEditor } from './markdown'
 
 // The bridge between the native host (Swift) and the editors: `window.flypad`.
@@ -30,6 +31,7 @@ import { createMarkdownEditor, FLYPAD_ORIGIN, type MarkdownEditor } from './mark
 //   {type: 'escape'}                    Esc that no editor menu, picker or tooltip used
 //   {type: 'openLink', url}             the raw href of a clicked link; the page never navigates
 //   {type: 'copy', text}                a code block's copy button was clicked
+//   {type: 'find', open}                the find widget opened or closed (src/find.ts)
 //
 // Revisions: `open` and `replace` set the tab's rev to the value Swift passes. The first user edit
 // after an open, a replace or a sent text increments it once; further edits before the text is sent
@@ -74,7 +76,7 @@ interface Tab {
 }
 
 interface Message {
-  type: 'ready' | 'changed' | 'escape' | 'openLink' | 'copy'
+  type: 'ready' | 'changed' | 'escape' | 'openLink' | 'copy' | 'find'
   [key: string]: unknown
 }
 
@@ -100,6 +102,27 @@ const tabs = new Map<string, Tab>()
 let activeId: string | null = null
 /// The page's theme (`setTheme`); new editors read it, live ones are switched by `setTheme`.
 let dark = document.documentElement.classList.contains('dark')
+
+/// The find widget's adapter per editor (one per editor, so switching back to a tab finds the same one).
+const findAdapters = new WeakMap<Editor, FindAdapter>()
+const find = installFind({
+  adapter() {
+    const tab = activeId == null ? undefined : tabs.get(activeId)
+    const editor = tab?.editor
+    if (!tab || !editor) return null
+    let adapter = findAdapters.get(editor)
+    if (!adapter) {
+      adapter =
+        editor.type === 'code'
+          ? codeAdapter(editor.code.view)
+          : proseAdapter(editor.markdown.crepe.editor.ctx.get(editorViewCtx), tab.container, editor.markdown.gate)
+      findAdapters.set(editor, adapter)
+    }
+    return adapter
+  },
+  container: () => (activeId == null ? null : (tabs.get(activeId)?.container ?? null)),
+  post,
+})
 
 let queue: Promise<unknown> = Promise.resolve()
 function serial<T>(task: () => T | Promise<T>): Promise<T> {
@@ -174,9 +197,11 @@ async function destroyTab(tab: Tab, send: boolean) {
   if (send) sendPending(tab)
   clearTimer(tab)
   tabs.delete(tab.id)
-  if (activeId === tab.id) activeId = null
+  const wasActive = activeId === tab.id
+  if (wasActive) activeId = null
   const editor = tab.editor
   tab.editor = null
+  if (wasActive) find.activeChanged()
   await destroyEditor(editor)
   tab.container.remove()
 }
@@ -193,6 +218,7 @@ function show(tab: Tab) {
   tabs.delete(tab.id)
   tabs.set(tab.id, tab)
   window.scrollTo(0, tab.scrollY)
+  find.activeChanged()
 }
 
 function editorView(tab: Tab): { focus(): void } | null {
@@ -366,11 +392,14 @@ const bridge = {
       const text = currentText(tab)
       const old = tab.editor
       tab.editor = null
+      // The find widget lets go of the old editor before it is destroyed (the new one asks it for its highlights).
+      if (activeId === tab.id) find.activeChanged()
       await destroyEditor(old)
       tab.mode = mode
       // WYSIWYG keeps the exact text it loaded until the first edit; Source shows it as is.
       if (mode === 'wysiwyg') tab.original = text
       tab.editor = await createEditor(tab, text)
+      if (activeId === tab.id) find.activeChanged()
       return true
     })
   },
