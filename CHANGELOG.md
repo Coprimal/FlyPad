@@ -4,6 +4,11 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-20
+
+### Changed
+- The floating button can be dragged into the empty strip beside the Dock, below the usable screen area, where it used to stop at the Dock's top edge. Dropped over the Dock, it can cover its icons. The panel still opens inside the usable area.
+
 ## [0.3.0] - 2026-12-19
 
 No changes on macOS; this version ships with the Windows and Linux updates.

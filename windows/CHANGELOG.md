@@ -8,6 +8,11 @@ each version has a section here and one with the same `## [X.Y.Z] - YYYY-MM-DD` 
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-20
+
+### Changed
+- The floating button can be dragged onto the taskbar's strip, below the usable screen area, where it used to stop at the taskbar's top edge. Dropped over the taskbar, it can cover its icons. The panel still opens inside the usable area.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added
