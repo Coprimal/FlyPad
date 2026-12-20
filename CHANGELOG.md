@@ -4,6 +4,9 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 
 ## [Unreleased]
 
+### Added
+- Find and replace in the open tab, as in VS Code: ⌘F finds, ⌥⌘F also replaces, Enter and ⇧Enter (or ⌘G and ⇧⌘G) go to the next and previous match. Match Case (⌥⌘C), Match Whole Word (⌥⌘W) and regular expressions (⌥⌘R), Replace and Replace All (⌥⌘Enter). It works in WYSIWYG, inside code blocks, in Source mode and in code files. Esc closes it.
+
 ## [0.3.1] - 2026-12-20
 
 ### Changed

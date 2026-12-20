@@ -154,13 +154,14 @@ public class WebKitCallTests
     [InlineData("""{"type":"escape"}""", true)]
     [InlineData("""{"type":"openLink","url":"https://example.com"}""", true)]
     [InlineData("""{"type":"copy","text":"x"}""", true)]
+    [InlineData("""{"type":"find","open":true}""", true)]
     [InlineData("""{"type":"__reply","id":1,"ok":true}""", false)]
     [InlineData("""{"type":"key","key":"t","ctrl":true,"shift":false,"alt":false}""", false)]
     [InlineData("""{"type":"code"}""", false)]
     [InlineData("""{"type":3}""", false)]
     [InlineData("""[1]""", false)]
     [InlineData("nope", false)]
-    public void OnlyTheFivePageMessagesAreTaken(string json, bool taken) =>
+    public void OnlyTheSixPageMessagesAreTaken(string json, bool taken) =>
         Assert.Equal(taken ? json : null, WebKitCall.FilterInbound(json));
 
     [Fact]
@@ -173,6 +174,7 @@ public class WebKitCallTests
         bridge.OpenLink += url => seen.Add($"link {url}");
         bridge.Copy += text => seen.Add($"copy {text}");
         bridge.Escape += () => seen.Add("escape");
+        bridge.FindChanged += open => seen.Add($"find {open}");
 
         foreach (var json in new[]
         {
@@ -181,10 +183,11 @@ public class WebKitCallTests
             """{"type":"openLink","url":"https://example.com"}""",
             """{"type":"copy","text":"code"}""",
             """{"type":"escape"}""",
+            """{"type":"find","open":true}""",
         })
             bridge.Receive(WebKitCall.FilterInbound(json));
 
-        Assert.Equal(["ready a 5", "changed a 2 hi", "link https://example.com", "copy code", "escape"], seen);
+        Assert.Equal(["ready a 5", "changed a 2 hi", "link https://example.com", "copy code", "escape", "find True"], seen);
     }
 
     [Fact]

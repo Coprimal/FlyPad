@@ -27,6 +27,7 @@ internal sealed class App
     private PanelWindow? _panel;
     private FloatingButtonWindow? _button;
     private PanelController? _controller;
+    private bool _findOpen;
     private ThemeService? _theme;
     private GlobalShortcuts? _shortcuts;
     private TrayIcon? _tray;
@@ -134,6 +135,11 @@ internal sealed class App
         _documents = new DocumentsController(_host, _settings, sessions) { PageTheme = _theme.PageTheme };
         _theme.Changed += _documents.ThemeChanged;
         _host.Bridge.Escape += () => _controller!.Hide();
+        _host.Bridge.FindChanged += open => _findOpen = open;
+        // A new, reloaded or released page has the find widget closed.
+        _host.PageReset += () => _findOpen = false;
+        _host.PageLoaded += _ => _findOpen = false;
+        _host.ViewReleasing += _ => _findOpen = false;
         _host.Bridge.OpenLink += ShellActions.OpenLink;
         _host.Bridge.Copy += ShellActions.CopyText;
 #if DEBUG
@@ -312,7 +318,11 @@ internal sealed class App
         ShellActions.Parent = panel.Window;
         _panel = panel;
         _button = button;
-        _controller = new PanelController(panel, button, _settings!);
+        _controller = new PanelController(panel, button, _settings!)
+        {
+            // The Settings tab has the keyboard in a native view: Esc hides the panel there even with the widget open.
+            PageTakesEscape = () => _findOpen && !_documents!.IsSettingsActive,
+        };
         button.FilesDropped += paths =>
         {
             if (_controller.IsBusy) return;

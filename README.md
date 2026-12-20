@@ -22,6 +22,7 @@ A floating scratchpad for code and Markdown, always one click away on macOS, Win
 - A small button that floats above every window. Drag it along the bottom or top edge of the screen.
 - Click it to open a WYSIWYG Markdown editor. Type ```` ``` ```` and press Enter for a code block.
 - Syntax highlighting, a copy button and word wrap for code blocks.
+- Find and replace with Cmd+F (Ctrl+F on Windows and Linux): match case, whole word and regular expressions, as in VS Code.
 - Tabs, one file per tab. Drop files on the panel to open them.
 - Untitled tabs are saved on their own and survive quitting and restarts.
 - Open files reload when another app changes them.

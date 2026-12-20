@@ -8,6 +8,9 @@ each version has a section here and one with the same `## [X.Y.Z] - YYYY-MM-DD` 
 
 ## [Unreleased]
 
+### Added
+- Find and replace in the open tab, as in VS Code: Ctrl+F finds, Ctrl+H also replaces, Enter and Shift+Enter (or F3 and Shift+F3) go to the next and previous match. Match Case (Alt+C), Match Whole Word (Alt+W) and regular expressions (Alt+R), Replace and Replace All (Ctrl+Alt+Enter). It works in WYSIWYG, inside code blocks, in Source mode and in code files. Esc closes it.
+
 ## [0.3.1] - 2026-12-20
 
 ### Changed

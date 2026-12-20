@@ -69,6 +69,9 @@ public sealed class EditorBridge(Action<string> postJson, TimeSpan timeout, bool
     /// <summary>Ctrl+T, Ctrl+Shift+T, Ctrl+W, Ctrl+S, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9 or Alt+Z, pressed in the page.</summary>
     public event Action<EditorKey>? Key;
 
+    /// <summary>The page's find widget opened (true) or closed (false); while it is open, Esc is the page's.</summary>
+    public event Action<bool>? FindChanged;
+
     /// <summary>The page script that bridge-shim.js provides, to inject at document creation.</summary>
     public static string ReadShimScript()
     {
@@ -151,6 +154,9 @@ public sealed class EditorBridge(Action<string> postJson, TimeSpan timeout, bool
                 break;
             case "key":
                 if (KeyOf(root) is { } key) Key?.Invoke(key);
+                break;
+            case "find":
+                if (BoolOf(root, "open") is { } open) FindChanged?.Invoke(open);
                 break;
         }
     }

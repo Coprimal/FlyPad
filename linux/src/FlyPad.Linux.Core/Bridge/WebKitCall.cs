@@ -35,7 +35,7 @@ public static class WebKitCall
     // page cannot answer a call it did not get. "key" is not one either: this host injects no shortcut shim.
     private static readonly HashSet<string> InboundTypes = new(StringComparer.Ordinal)
     {
-        "ready", "changed", "escape", "openLink", "copy",
+        "ready", "changed", "escape", "openLink", "copy", "find",
     };
 
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.Default };

@@ -374,6 +374,9 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
             onChanged?(edit)
         case "escape":
             onEscape?()
+        case "find":
+            // The find widget opened or closed: nothing to do here, the page owns Esc while the web view has the focus.
+            break
         case "openLink":
             openLink(body["url"] as? String ?? "")
         case "copy":

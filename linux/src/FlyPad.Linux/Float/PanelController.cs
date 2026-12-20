@@ -13,7 +13,8 @@ namespace FlyPad.Linux.Float;
 /// <see cref="Shown"/> (the editor loads) follows the first painted frame. An unpinned panel hides on focus loss, except
 /// while a FlyPad dialog, popover or menu is open or a portal request is pending (<see cref="BeginBusy"/>, and any other
 /// active FlyPad window). A button click within <see cref="ReopenGuard"/> of a focus-loss hide does not open it again.
-/// Esc always hides, even pinned. UI thread only.
+/// Esc always hides, even pinned, except while the page takes it (<see cref="PageTakesEscape"/>: its find widget is open
+/// on a document tab), to close the widget. UI thread only.
 /// </summary>
 internal sealed class PanelController
 {
@@ -43,7 +44,7 @@ internal sealed class PanelController
         _settings = settings;
         panel.ActiveChanged += OnActiveChanged;
         panel.EscapePressed += OnEscape;
-        panel.EscapePassThrough = () => _busy > 0;
+        panel.EscapePassThrough = () => _busy > 0 || PageTakesEscape?.Invoke() == true;
         panel.Resized += OnResized;
         panel.MoveStarted += () => _moved = false;
         panel.Moving += MoveButtonAlong;
@@ -137,6 +138,9 @@ internal sealed class PanelController
         _clickAt = Stopwatch.GetTimestamp();
         Toggle();
     }
+
+    /// <summary>Whether the page takes Esc now (its find widget is open and the page has the keyboard).</summary>
+    public Func<bool>? PageTakesEscape { get; set; }
 
     private void OnEscape()
     {
