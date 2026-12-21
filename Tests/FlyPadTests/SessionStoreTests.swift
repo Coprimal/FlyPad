@@ -71,6 +71,34 @@ import Testing
         #expect(text.components(separatedBy: "customTitle").count == 2)
     }
 
+    @Test func sessionWithoutPreviewOrExplorerStillLoads() throws {
+        let id = UUID()
+        let json = """
+            {"activeTab": "\(id.uuidString)",
+             "tabs": [{"id": "\(id.uuidString)", "kind": "file", "path": "/tmp/a.md"}]}
+            """
+        let session = try JSONDecoder().decode(Session.self, from: Data(json.utf8))
+        #expect(session.explorer == nil)
+        #expect(session.tabs.map(\.preview) == [false])
+    }
+
+    @Test func previewAndExplorerRoundTripAndAreLeftOutWhenDefault() throws {
+        let base = makeBase()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let preview = Document(kind: .file, path: "/tmp/r/a.md", preview: true)
+        let explorer = ExplorerSession(folder: "/tmp/r", expanded: ["src", "src/lib"], visible: false, width: 240)
+        let session = Session(tabs: [preview], activeTab: preview.id, explorer: explorer)
+
+        let store = SessionStore(base: base)
+        try store.save(session)
+        #expect(store.load() == session)
+
+        try store.save(Session(tabs: [Document(kind: .file, path: "/tmp/r/b.md")], activeTab: nil))
+        let text = try String(contentsOf: store.sessionURL, encoding: .utf8)
+        #expect(!text.contains("preview"))
+        #expect(!text.contains("explorer"))
+    }
+
     @Test func draftRoundTripAndDelete() throws {
         let base = makeBase()
         defer { try? FileManager.default.removeItem(at: base) }

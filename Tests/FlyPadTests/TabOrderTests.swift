@@ -43,4 +43,19 @@ import Testing
         // The pinned tab stays in its group of one.
         #expect(TabOrder.dropIndex(dragging: 0, cursorX: 90, midXs: midXs, tabs: order) == 0)
     }
+
+    @Test func thePreviewSlotIsThePreviewTab() {
+        let order = [Document(kind: .scratch), Document(kind: .file, path: "/r/a.md", preview: true),
+                     Document(kind: .scratch)]
+        #expect(TabOrder.previewSlot(tabs: order, unsaved: [], excluding: []) == 1)
+    }
+
+    @Test func anUnsavedPinnedOrReplacingPreviewIsNeverTheSlot() {
+        let preview = Document(kind: .file, path: "/r/a.md", preview: true)
+        let order = [Document(kind: .scratch), preview]
+        #expect(TabOrder.previewSlot(tabs: order, unsaved: [preview.id], excluding: []) == nil)
+        #expect(TabOrder.previewSlot(tabs: order, unsaved: [], excluding: [preview.id]) == nil)
+        let pinned = Document(kind: .file, path: "/r/a.md", pinned: true, preview: true)
+        #expect(TabOrder.previewSlot(tabs: [pinned], unsaved: [], excluding: []) == nil)
+    }
 }

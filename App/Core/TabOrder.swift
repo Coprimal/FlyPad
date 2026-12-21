@@ -57,4 +57,11 @@ enum TabOrder {
         let pinnedCount = tabs.filter(\.pinned).count
         return pinnedCount + (pinnedCount..<tabs.count).filter { midXs[$0] < x }.count
     }
+
+    /// The index of the preview tab a new preview replaces in place: a preview that is not pinned, not in `unsaved`
+    /// and not in `excluding` (previews already being replaced). Nil when there is none (the new preview goes at the
+    /// end).
+    static func previewSlot(tabs: [Document], unsaved: Set<UUID>, excluding: Set<UUID>) -> Int? {
+        tabs.firstIndex { $0.preview && !$0.pinned && !unsaved.contains($0.id) && !excluding.contains($0.id) }
+    }
 }

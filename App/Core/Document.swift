@@ -42,9 +42,12 @@ struct Document: Identifiable, Equatable, Codable, Sendable {
     var pinned = false
     /// An untitled tab's title set with Rename; nil: "Untitled N".
     var customTitle: String?
+    /// A preview tab (italic title): the next preview opened replaces it, until an edit, a double click, a pin,
+    /// Save As or a rename makes it permanent.
+    var preview = false
 
     init(id: UUID = UUID(), kind: Kind, path: String? = nil, mode: Mode? = nil, title: String = "",
-         state: State = .ok, pinned: Bool = false, customTitle: String? = nil) {
+         state: State = .ok, pinned: Bool = false, customTitle: String? = nil, preview: Bool = false) {
         self.id = id
         self.kind = kind
         self.path = path
@@ -53,15 +56,16 @@ struct Document: Identifiable, Equatable, Codable, Sendable {
         self.state = state
         self.pinned = pinned
         self.customTitle = customTitle
+        self.preview = preview
     }
 
     // The session keeps only what rebuilds the tab: the title comes from the text and the state from re-reading the
     // file at launch, so both are left out and decode to their defaults.
     private enum CodingKeys: String, CodingKey {
-        case id, kind, path, mode, pinned, customTitle
+        case id, kind, path, mode, pinned, customTitle, preview
     }
 
-    /// `pinned` and `customTitle` are optional, so a session written before they existed still loads (a synthesized
+    /// `pinned`, `customTitle` and `preview` are optional, so a session written before they existed still loads (a synthesized
     /// decoder would throw and lose the whole tab list).
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -71,9 +75,10 @@ struct Document: Identifiable, Equatable, Codable, Sendable {
         mode = try container.decodeIfPresent(Mode.self, forKey: .mode)
         pinned = try container.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         customTitle = try container.decodeIfPresent(String.self, forKey: .customTitle)
+        preview = try container.decodeIfPresent(Bool.self, forKey: .preview) ?? false
     }
 
-    /// Writes `pinned` only when true and `customTitle` only when set.
+    /// Writes `pinned` and `preview` only when true and `customTitle` only when set.
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
@@ -82,5 +87,6 @@ struct Document: Identifiable, Equatable, Codable, Sendable {
         try container.encodeIfPresent(mode, forKey: .mode)
         if pinned { try container.encode(true, forKey: .pinned) }
         try container.encodeIfPresent(customTitle, forKey: .customTitle)
+        if preview { try container.encode(true, forKey: .preview) }
     }
 }

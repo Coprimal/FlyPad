@@ -1,12 +1,27 @@
 // The open tabs and the untitled tabs' text on disk. Pure Foundation (compiled into the test target).
 import Foundation
 
-/// The tabs in order and the active one.
+/// The tabs in order, the active one and the Explorer sidebar's state.
 struct Session: Equatable, Codable, Sendable {
     var tabs: [Document]
     var activeTab: UUID?
+    /// Nil (left out of the JSON) when the sidebar has nothing to keep. Optional, so an older session still loads.
+    var explorer: ExplorerSession?
 
     static let empty = Session(tabs: [], activeTab: nil)
+}
+
+/// The Explorer sidebar's state. Every key is optional and left out of the JSON when nil, so each is set only when
+/// it differs from its default.
+struct ExplorerSession: Equatable, Codable, Sendable {
+    /// The open folder's path.
+    var folder: String?
+    /// The expanded folders, relative to `folder` with "/" separators.
+    var expanded: [String]?
+    /// Set only when it differs from "shown iff a folder is open".
+    var visible: Bool?
+    /// The sidebar's width in points; nil: the default width.
+    var width: Double?
 }
 
 /// Reads and writes `<base>/session.json` and `<base>/Scratch/<id>.md`. Stateless and synchronous, so it can run on

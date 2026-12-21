@@ -87,30 +87,42 @@ enum EdgeSnap {
         return above ? .top : .bottom
     }
 
-    /// The panel's frame for a wanted `size`, anchored to `button` on `edge`: it opens upward from a
-    /// bottom button and downward from a top one, centred on the button's x, and stays inside
-    /// `visible`, `screenInset` from its edges. The size is clamped to at least `minPanelSize`, at most
-    /// that inset width and the height left beyond the button (so the panel never covers it). Used on open.
-    static func panelFrame(size: CGSize, button: CGRect, edge: ButtonEdge, in visible: CGRect) -> CGRect {
+    /// The panel's frame for a wanted editor `size` (the sidebar excluded), anchored to `button` on `edge`: it
+    /// opens upward from a bottom button and downward from a top one, the editor part centred on the button's x and
+    /// a `sidebar` wide strip on its left, and stays inside `visible`, `screenInset` from its edges (so near the
+    /// left edge the whole frame is pushed right, away from it). The size is clamped to at least `minPanelSize`
+    /// (its width plus `sidebar`), at most that inset width and the height left beyond the button (so the panel
+    /// never covers it). Used on open.
+    static func panelFrame(size: CGSize, button: CGRect, edge: ButtonEdge, in visible: CGRect,
+                           sidebar: CGFloat = 0) -> CGRect {
         let area = panelArea(visible)
-        let width = min(max(size.width, minPanelSize.width), area.width)
-        let x = min(max(button.midX - width / 2, area.minX), area.maxX - width)
+        let width = min(max(size.width, minPanelSize.width) + sidebar, area.width)
+        let editorWidth = width - sidebar
+        let x = min(max(button.midX - editorWidth / 2 - sidebar, area.minX), area.maxX - width)
         let (y, height) = anchoredSpan(height: size.height, button: button, edge: edge, in: visible)
         return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    /// The middle x of `frame`'s editor part, right of a `sidebar` wide strip: where the button goes for a panel
+    /// moved to `frame`, so `panelFrame` gives that frame back.
+    static func editorMidX(_ frame: CGRect, sidebar: CGFloat) -> CGFloat {
+        frame.midX + sidebar / 2
     }
 
     /// The panel's frame during a live resize, from the frame AppKit `proposed` for the drag: the
     /// button-side edge goes back to its anchor (so a drag of that edge grows the far one instead),
     /// the height is clamped as in `panelFrame`, and the x edges stay where AppKit put them (the
     /// non-dragged one fixed, not re-centred on the button), cut `screenInset` inside the visible frame's
-    /// sides. A panel left narrower than `minPanelSize` by that cut (only one pushed off-screen) is shifted back in.
+    /// sides. A panel left narrower than `minPanelSize` (its width plus `sidebar`) by that cut (only one pushed
+    /// off-screen) is shifted back in.
     static func liveResizedPanelFrame(_ proposed: CGRect, button: CGRect, edge: ButtonEdge,
-                                      in visible: CGRect) -> CGRect {
+                                      in visible: CGRect, sidebar: CGFloat = 0) -> CGRect {
         let area = panelArea(visible)
+        let minWidth = minPanelSize.width + sidebar
         var minX = max(proposed.minX, area.minX)
         var maxX = min(proposed.maxX, area.maxX)
-        if maxX - minX < minPanelSize.width {
-            let width = min(minPanelSize.width, area.width)
+        if maxX - minX < minWidth {
+            let width = min(minWidth, area.width)
             minX = min(max(proposed.minX, area.minX), area.maxX - width)
             maxX = minX + width
         }
