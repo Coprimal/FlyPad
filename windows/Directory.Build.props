@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- The single version source for every Windows project, kept equal to MARKETING_VERSION in ../project.yml by scripts/bump-version.sh; the Linux port imports this file. -->
-    <Version>0.3.1</Version>
+    <Version>0.3.2</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
