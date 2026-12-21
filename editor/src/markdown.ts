@@ -5,10 +5,11 @@ import { languages } from '@codemirror/language-data'
 import { gutters } from '@codemirror/view'
 import { remarkStringifyOptionsCtx, transactionOriginMeta } from '@milkdown/kit/core'
 import type { Ctx } from '@milkdown/kit/ctx'
-import { Plugin, PluginKey, type Transaction } from '@milkdown/kit/prose/state'
+import { InputRule } from '@milkdown/kit/prose/inputrules'
+import { Plugin, PluginKey, TextSelection, type Transaction } from '@milkdown/kit/prose/state'
 import { uploadConfig } from '@milkdown/kit/plugin/upload'
-import { remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark'
-import { $prose } from '@milkdown/kit/utils'
+import { hrSchema, insertHrInputRule, paragraphSchema, remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark'
+import { $inputRule, $prose } from '@milkdown/kit/utils'
 import { search } from 'prosemirror-search'
 import { CrepeBuilder } from '@milkdown/crepe/builder'
 import { blockEdit } from '@milkdown/crepe/feature/block-edit'
@@ -176,6 +177,22 @@ const findWatch = $prose(
     }),
 )
 
+/// `---`, `___ ` or `*** ` typed at the start of a paragraph: Milkdown's rule leaves only the rule, so the
+/// next line had to be made by hand. This one puts a paragraph after the rule (with the text that
+/// followed the cursor) and the cursor at its start.
+const hrWithParagraph = $inputRule(
+  (ctx) =>
+    new InputRule(/^(?:---|___\s|\*\*\*\s)$/, (state, _match, start, end) => {
+      const $start = state.doc.resolve(start)
+      if ($start.parent.type !== paragraphSchema.type(ctx)) return null
+      const rest = state.doc.slice(end, $start.end()).content
+      const paragraph = paragraphSchema.type(ctx).create(null, rest)
+      const from = $start.before()
+      const tr = state.tr.replaceWith(from, $start.after(), [hrSchema.type(ctx).create(), paragraph])
+      return tr.setSelection(TextSelection.create(tr.doc, from + 2)).scrollIntoView()
+    }),
+)
+
 export interface MarkdownEditor {
   crepe: CrepeBuilder
   gate: EditGate
@@ -195,7 +212,7 @@ export async function createMarkdownEditor(
   // preserveSource: getMarkdown() keeps the text (and line breaks) of every block the user did not
   // change, so a first edit no longer renumbers lists, rewrites `---` or re-pads tables.
   const crepe = new CrepeBuilder({ root, defaultValue: markdown, preserveSource: true })
-  crepe.editor.config(markdownStyleConfig(detectMarkdownStyle(markdown))).config(noUploads).use(plugin).use(findSearch).use(findWatch)
+  crepe.editor.config(markdownStyleConfig(detectMarkdownStyle(markdown))).config(noUploads).use(plugin).use(hrWithParagraph).use(findSearch).use(findWatch)
   crepe
     .addFeature(cursor)
     .addFeature(listItem)
@@ -209,6 +226,7 @@ export async function createMarkdownEditor(
     // Without Milkdown's preserve-empty-line plugin an empty paragraph is saved as a blank line, not
     // as a literal `<br />` line; a `<br />` line in a file stays an HTML node. Removed before create().
     await crepe.editor.remove(remarkPreserveEmptyLinePlugin)
+    await crepe.editor.remove(insertHrInputRule)
     await crepe.create()
   } catch (error) {
     gate.destroy()

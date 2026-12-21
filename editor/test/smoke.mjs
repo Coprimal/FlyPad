@@ -288,6 +288,21 @@ const cases = [
     },
   },
   {
+    name: 'typing --- makes a rule and puts the cursor in a new paragraph after it',
+    async run(page) {
+      await open(page, 'hr', markdownTab('above\n'))
+      await page.locator('.flypad-tab[data-tab-id="hr"] .ProseMirror p').first().click()
+      await page.keyboard.press('End')
+      await page.keyboard.press('Enter')
+      await page.keyboard.type('---')
+      await page.keyboard.type('below')
+      const html = await page.locator('.flypad-tab[data-tab-id="hr"] .ProseMirror').innerHTML()
+      assert(/<hr[^>]*>(<[^>]+>)*?<p[^>]*>below<\/p>/.test(html), `editor: ${html}`)
+      const pending = await flush(page, 'hr')
+      assert(pending.length === 1 && /above\n+(---|\*\*\*)\n+below/.test(pending[0].text), `flush: ${JSON.stringify(pending)}`)
+    },
+  },
+  {
     name: 'debugInsert posts one changed with rev 1 after 500 ms',
     async run(page) {
       await open(page, 't', markdownTab('', { debug: true }))
