@@ -31,8 +31,13 @@ enum DebugOptions {
 /// target tab's `ready` through `readyWait`, up to 5 s (`debug timeout <name>`); a tab with no editor is done at once.
 /// `closeTab <i>`, `save` (⌘S on the active tab), `insert <text>` (a real user edit in the active tab) and `mode <wysiwyg|source>` act on the tabs at
 /// once. `settings` opens (or activates) the Settings tab and shows the panel, with no wait. `fakeUpdate <version>`
-/// and `clearUpdate` set and clear `Updater.availableUpdateVersion` (menu bar badge, panel Update button). After a batch,
-/// `com.math2it.flypad.debug.done` is posted with `batch` and `timeouts`.
+/// and `clearUpdate` set and clear `Updater.availableUpdateVersion` (menu bar badge, panel Update button). Explorer:
+/// `openFolder <path>` (spaces kept) and `closeFolder` act at once (the listing goes on after done); `sidebar
+/// <on|off|toggle>` goes through `ExplorerModel.toggleSidebar`; `treeClick <relpath>` and `treeDoubleClick <relpath>`
+/// (relative to the open root) wait up to 5 s per level for the row, expanding the folders above it, log
+/// `debug treeClick path=…` right before the model's own click (and double click), then wait for `ready` like `open`;
+/// `explorerState` logs one `debug explorerState …` line. After a batch, `com.math2it.flypad.debug.done` is posted
+/// with `batch` and `timeouts`.
 @MainActor
 final class DebugHooks: NSObject {
     static let commandName = Notification.Name("com.math2it.flypad.debug")
@@ -157,6 +162,35 @@ final class DebugHooks: NSObject {
                 updater?.debugSetAvailableUpdate(argument)
             case "clearUpdate":
                 updater?.debugSetAvailableUpdate(nil)
+            case "openFolder":
+                guard let explorer = panel?.editor.explorer, argument.hasPrefix("/") else {
+                    Log.panel.notice("debug error openFolder path=\(argument, privacy: .public)")
+                    break
+                }
+                explorer.openFolder(argument)
+            case "closeFolder":
+                panel?.editor.explorer.closeFolder()
+            case "sidebar":
+                guard let explorer = panel?.editor.explorer, ["on", "off", "toggle"].contains(argument) else {
+                    Log.panel.notice("debug error sidebar value=\(argument, privacy: .public)")
+                    break
+                }
+                // Through the model's own toggle, so `onSidebarChanged` fires and the panel re-places.
+                if argument == "toggle" || explorer.visible != (argument == "on") { explorer.toggleSidebar() }
+            case "treeClick", "treeDoubleClick":
+                guard let explorer = panel?.editor.explorer, let row = await treeRow(argument, in: explorer) else {
+                    Log.panel.notice("debug error \(name, privacy: .public) path=\(argument, privacy: .public)")
+                    break
+                }
+                // Logged right before the click, after any listing waits: the start of click → placeholder → content.
+                Log.panel.notice("debug \(name, privacy: .public) path=\(argument, privacy: .public)")
+                // As the view's gestures: the single tap always acts, the double tap adds to it.
+                explorer.click(row)
+                if name == "treeDoubleClick" { explorer.doubleClick(row) }
+                let ready = await awaitReady(name)
+                if !ready { timeouts += 1 }
+            case "explorerState":
+                logExplorerState()
             default:
                 Log.panel.notice("debug unsupported \(name, privacy: .public)")
             }
@@ -164,6 +198,60 @@ final class DebugHooks: NSObject {
             Log.panel.notice("debug done \(name, privacy: .public)")
         }
         postDone(batch: batch, timeouts: timeouts)
+    }
+
+    /// The row at `relative` (to the open root, "/" separators). Folders above it are expanded first, shallowest
+    /// first, each waited for until its row shows; nil when a row does not show within `readyTimeout`, an ancestor is
+    /// not a folder, or the root changes meanwhile.
+    private func treeRow(_ relative: String, in explorer: ExplorerModel) async -> FileTree.Row? {
+        guard let root = explorer.root else { return nil }
+        let segments = relative.split(separator: "/").map(String.init)
+        guard !segments.isEmpty, !segments.contains("..") else { return nil }
+        var path = root
+        for (index, segment) in segments.enumerated() {
+            path = path.hasSuffix("/") ? path + segment : path + "/" + segment
+            guard let row = await shownRow(path, root: root, in: explorer) else { return nil }
+            if index == segments.count - 1 { return row }
+            guard row.isDirectory else { return nil }
+            explorer.expand(path)
+        }
+        return nil
+    }
+
+    /// Waits (polling every 20 ms, up to `readyTimeout`) until `path`'s row shows under `root`.
+    private func shownRow(_ path: String, root: String, in explorer: ExplorerModel) async -> FileTree.Row? {
+        let deadline = ContinuousClock.now + Self.readyTimeout
+        while explorer.root == root {
+            if let row = explorer.rows.first(where: { $0.path == path }) { return row }
+            guard ContinuousClock.now < deadline, !Task.isCancelled else { return nil }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
+    }
+
+    /// One line: the root, the expanded folders and the selection (root-relative, expanded sorted), the sidebar's
+    /// visibility and width, the active tab id and the preview tab ids.
+    private func logExplorerState() {
+        guard let editor = panel?.editor else {
+            Log.panel.notice("debug error explorerState no panel")
+            return
+        }
+        let explorer = editor.explorer
+        let root = explorer.root ?? ""
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        func relative(_ path: String) -> String {
+            path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
+        }
+        let expanded = (explorer.tree?.expanded ?? []).map(relative).sorted().joined(separator: ",")
+        let selection = explorer.selection.map(relative) ?? "-"
+        let active = editor.store.activeId?.uuidString ?? "-"
+        let previews = editor.store.tabs.filter(\.preview).map(\.id.uuidString).joined(separator: ",")
+        Log.panel.notice("""
+            debug explorerState folder=\(explorer.root ?? "-", privacy: .public) \
+            expanded=[\(expanded, privacy: .public)] selection=\(selection, privacy: .public) \
+            visible=\(explorer.visible, privacy: .public) width=\(Double(explorer.width), privacy: .public) \
+            activeTabId=\(active, privacy: .public) previewTabIds=[\(previews, privacy: .public)]
+            """)
     }
 
     /// True when the target tab got ready within `readyTimeout`; logs `debug timeout <command>` otherwise.

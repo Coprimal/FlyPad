@@ -231,6 +231,35 @@ struct RowIconButtonStyle: ButtonStyle {
     }
 }
 
+/// A row of the Explorer tree: `SidebarItemStyle`'s look, denser (a capsule `height` tall, `indent` per folder
+/// level). The selected row is a `Palette.selectedFill` capsule with a `Palette.selectedBorder` edge, a hovered one a
+/// `Palette.hoverFill` capsule; a folder a tree row is dragged over has an accent edge. The Explorer's widths are
+/// `ExplorerModel.defaultWidth`, `minWidth` and `maxWidth`.
+struct TreeRowStyle: ViewModifier {
+    var selected: Bool
+    /// A tree row is dragged over this folder.
+    var targeted = false
+    static let height: CGFloat = 22
+    static let indent: CGFloat = 12
+    /// Gap between two rows' capsules.
+    static let spacing: CGFloat = 1
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        let fill: Color = selected || targeted ? Palette.selectedFill : hovered ? Palette.hoverFill : .clear
+        content
+            .padding(.horizontal, 6)
+            .frame(height: Self.height)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Capsule().fill(fill))
+            .overlay(Capsule().strokeBorder(targeted ? Color.accentColor : selected ? Palette.selectedBorder : .clear,
+                                            lineWidth: 1))
+            .contentShape(Capsule())
+            .animation(Motion.hover, value: hovered)
+            .onHover { hovered = $0 }
+    }
+}
+
 /// A row of a settings sidebar: the selected row is a neutral capsule (`Palette.selectedFill`) with a 1 pt
 /// `Palette.selectedBorder` edge and full-strength title and icon; the others have secondary title and icon and get a
 /// hover capsule (in light mode also full-strength title and icon, as secondary text is faint on the hover fill). Rows sit in a `VStack(spacing: SidebarItemStyle.spacing)` instead of a `List(.sidebar)`, whose

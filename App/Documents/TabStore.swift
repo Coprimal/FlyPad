@@ -63,6 +63,21 @@ final class TabStore {
     @ObservationIgnored private var relocating: Set<UUID> = []
     /// Relocating tabs that got an edit meanwhile: their latest text is written once the move is done.
     @ObservationIgnored private var deferred: Set<UUID> = []
+    /// Preview tabs a new preview is replacing while their editor is flushed (the panel model adds and removes them):
+    /// `TabOrder.previewSlot` skips them and the session saves them without the preview flag, so there is never a
+    /// second slot or two saved previews. Unrelated to `replacing`: their flushed edit is still applied.
+    @ObservationIgnored var previewsBeingReplaced: Set<UUID> = []
+    @ObservationIgnored private var explorerSession: ExplorerSession?
+
+    /// The Explorer sidebar's state, saved with the session (set by the Explorer model). A change saves the session.
+    var explorer: ExplorerSession? {
+        get { explorerSession }
+        set {
+            guard newValue != explorerSession else { return }
+            explorerSession = newValue
+            scheduleSave()
+        }
+    }
 
     /// A file changed by another app was reloaded into the tab (Swift's text is not set yet): the panel model sends
     /// it to the page with `beginReplace` → `replace` → `endReplace`.
@@ -127,6 +142,18 @@ final class TabStore {
     /// be read becomes `unavailable` and gets no editor). Reading never writes: a write needs a later user edit.
     @discardableResult
     func open(_ url: URL, at index: Int? = nil) -> UUID {
+        openFile(url, at: index, preview: false)
+    }
+
+    /// A preview tab for the file (Explorer single click), made active: the open tab for the same file when there is
+    /// one (left as it is), else a new preview tab at the place of `replaced` (the preview it replaces, which the
+    /// panel model closes after its flush), or at the end. Read like `open`.
+    @discardableResult
+    func insertPreview(_ url: URL, inPlaceOf replaced: UUID?) -> UUID {
+        openFile(url, at: replaced.flatMap(index(of:)), preview: true)
+    }
+
+    private func openFile(_ url: URL, at index: Int?, preview: Bool) -> UUID {
         let path = url.standardized.path(percentEncoded: false)
         let resolved = Self.resolvedPath(path)
         if let existing = tabs.first(where: { $0.kind == .file && $0.path.map(Self.resolvedPath) == resolved }) {
@@ -135,7 +162,7 @@ final class TabStore {
             select(existing.id)
             return existing.id
         }
-        var document = Document(kind: .file, path: path, title: url.lastPathComponent)
+        var document = Document(kind: .file, path: path, title: url.lastPathComponent, preview: preview)
         if editorKind(document) == .markdown { document.mode = Preferences.defaultMarkdownMode }
         let id = document.id
         if let index {
@@ -144,7 +171,8 @@ final class TabStore {
             tabs.append(document)
         }
         activeId = id
-        Log.tabs.notice("open path=\(path, privacy: .public) tabId=\(id.uuidString, privacy: .public)")
+        Log.tabs.notice(
+            "open path=\(path, privacy: .public) tabId=\(id.uuidString, privacy: .public) preview=\(preview, privacy: .public)")
         let io = io
         reads[id] = Task { [weak self] in
             let results = await io.read([(id, .file, path)])
@@ -175,6 +203,14 @@ final class TabStore {
     func select(_ id: UUID) {
         guard id != activeId, document(id) != nil else { return }
         activeId = id
+        scheduleSave()
+    }
+
+    /// A preview tab becomes a normal one (an edit, a double click, a pin, Save As, a rename).
+    func makePermanent(_ id: UUID) {
+        guard let index = index(of: id), tabs[index].preview else { return }
+        tabs[index].preview = false
+        Log.tabs.notice("tab permanent tabId=\(id.uuidString, privacy: .public)")
         scheduleSave()
     }
 
@@ -246,6 +282,7 @@ final class TabStore {
         guard let index = index(of: id), tabs[index].pinned != pinned else { return }
         tabs = TabOrder.settingPinned(tabs, at: index, pinned)
         if pinned {
+            makePermanent(id)
             Log.tabs.notice("tab pinned tabId=\(id.uuidString, privacy: .public)")
         } else {
             Log.tabs.notice("tab unpinned tabId=\(id.uuidString, privacy: .public)")
@@ -266,8 +303,8 @@ final class TabStore {
         scheduleSave()
     }
 
-    /// The other open tab whose file is `path` (through any symlink), if any.
-    func tab(openingFile path: String, except id: UUID) -> UUID? {
+    /// The other open tab whose file is `path` (through any symlink), if any; any such tab when `id` is nil.
+    func tab(openingFile path: String, except id: UUID? = nil) -> UUID? {
         let resolved = Self.resolvedPath(path)
         return tabs.first { $0.id != id && $0.kind == .file && $0.path.map(Self.resolvedPath) == resolved }?.id
     }
@@ -292,6 +329,7 @@ final class TabStore {
             if ok, let index = index(of: id), tabs[index].path == from {
                 tabs[index].path = to
                 tabs[index].title = URL(filePath: to).lastPathComponent
+                tabs[index].preview = false
                 fitMode(at: index)
                 Log.tabs.notice(
                     "tab renamed tabId=\(id.uuidString, privacy: .public) kind=file path=\(to, privacy: .public)")
@@ -321,6 +359,7 @@ final class TabStore {
                 tabs[index].title = URL(filePath: path).lastPathComponent
                 tabs[index].state = .ok
                 tabs[index].customTitle = nil
+                tabs[index].preview = false
                 untitledNumbers[id] = nil
                 unsaved.remove(id)
                 fitMode(at: index)
@@ -332,6 +371,70 @@ final class TabStore {
             writeDeferred(id)
             done(ok)
         }
+    }
+
+    /// Rename or move of a file or folder in the Explorer: one move on disk after every write already queued, then every
+    /// real file's tab at `from` or under it (`ExplorerPaths.relocated`, also through a symlinked folder above it such as
+    /// `/tmp`) follows it, whatever its state. Their edits wait meanwhile (`deferred`), as in `renameFile`, so no write
+    /// goes to the old path. `done(false)`, with nothing moved, when the target exists, the move fails, one of those
+    /// tabs is already being renamed or saved, or another tab already has one of their new paths (as Save As refuses);
+    /// `done(true)` without a move for the same path.
+    func relocate(from: String, to: String, done: @escaping @MainActor @Sendable (Bool) -> Void) {
+        guard to != from else { return done(true) }
+        let resolvedFrom = Self.resolvedEntry(from)
+        var found: [UUID: String] = [:]
+        for document in tabs where document.kind == .file {
+            guard let path = document.path else { continue }
+            if let moved = ExplorerPaths.relocated(path, from: from, to: to)
+                ?? ExplorerPaths.relocated(Self.resolvedPath(path), from: resolvedFrom, to: to) {
+                found[document.id] = moved
+            }
+        }
+        let moves = found
+        let targets = Set(moves.values.flatMap { [$0, Self.resolvedEntry($0)] })
+        let taken = tabs.contains { document in
+            guard document.kind == .file, moves[document.id] == nil, let path = document.path else { return false }
+            return targets.contains(path) || targets.contains(Self.resolvedEntry(path))
+        }
+        guard !taken else {
+            Log.tabs.notice("relocate refused from=\(from, privacy: .public) reason=target-open")
+            return done(false)
+        }
+        guard relocating.isDisjoint(with: moves.keys) else {
+            Log.tabs.notice("relocate refused from=\(from, privacy: .public) reason=relocating")
+            return done(false)
+        }
+        relocating.formUnion(moves.keys)
+        // The id only labels the job: `io.rename` moves any file or folder.
+        io.rename(id: moves.keys.first ?? UUID(), from: from, to: to) { [weak self] ok in
+            guard let self else { return }
+            relocating.subtract(moves.keys)
+            if ok {
+                for (id, path) in moves {
+                    guard let index = index(of: id) else { continue }
+                    tabs[index].path = path
+                    tabs[index].title = URL(filePath: path).lastPathComponent
+                    fitMode(at: index)
+                }
+                Log.tabs.notice(
+                    "relocated from=\(from, privacy: .public) to=\(to, privacy: .public) tabs=\(moves.count, privacy: .public)")
+                watchFiles()
+                scheduleSave()
+            }
+            for id in moves.keys { writeDeferred(id) }
+            done(ok)
+        }
+    }
+
+    /// After a file or folder was deleted (the Explorer): every real file's tab at `path` or under it is checked again
+    /// as an external change would be, so a gone file shows `missing`. Tabs are never closed.
+    func recheck(under path: String) {
+        let resolved = Self.resolvedEntry(path)
+        let paths = Set(tabs.filter { $0.kind == .file }.compactMap(\.path).filter {
+            ExplorerPaths.isInside($0, path) || ExplorerPaths.isInside(Self.resolvedPath($0), resolved)
+        })
+        Log.tabs.notice("recheck path=\(path, privacy: .public) tabs=\(paths.count, privacy: .public)")
+        for path in paths { fileChanged(path) }
     }
 
     /// After a tab's path changed: a Markdown tab keeps (or gets) a mode, a code tab has none, as `open` does.
@@ -359,15 +462,16 @@ final class TabStore {
     }
 
     /// After a closed tab's editor was flushed: its untitled file goes to the Trash (or is deleted when empty), a real
-    /// file's disk state is dropped. Every write queued before runs first.
-    func finishClose(_ id: UUID) {
+    /// file's disk state is dropped. Every write queued before runs first. `remember: false` (a replaced preview) keeps
+    /// it out of Reopen Closed Tab.
+    func finishClose(_ id: UUID, remember: Bool = true) {
         guard let closed = closing.removeValue(forKey: id) else { return }
         let document = closed.document
         let text = texts.removeValue(forKey: id)
         revs[id] = nil
         replacing[id] = nil
         // An untitled tab without text has nothing to bring back (its file is deleted, not trashed).
-        if document.kind != .scratch || !(text ?? "").allSatisfy(\.isWhitespace) {
+        if remember, document.kind != .scratch || !(text ?? "").allSatisfy(\.isWhitespace) {
             closedTabs.append(ClosedTab(document: document, index: closed.index, text: text))
             if closedTabs.count > Self.closedTabLimit { closedTabs.removeFirst() }
         }
@@ -385,7 +489,7 @@ final class TabStore {
 
     /// A user edit from the page (`changed`, a flush, an eviction), then written to disk. Dropped unless its rev is
     /// greater than the last one Swift saw or set, so a late push never undoes a newer text, and while a `replace` for
-    /// the tab is in flight.
+    /// the tab is in flight. An accepted edit makes a preview tab permanent.
     func apply(_ edit: EditorEdit) {
         guard let id = UUID(uuidString: edit.tabId), let document = document(id) ?? closing[id]?.document else { return }
         guard edit.rev > rev(id), replacing[id] == nil else {
@@ -398,6 +502,7 @@ final class TabStore {
         Log.tabs.notice(
             "changed tabId=\(edit.tabId, privacy: .public) rev=\(edit.rev, privacy: .public) bytes=\(edit.text.utf8.count, privacy: .public)")
         if document.kind == .scratch, let index = index(of: id) { updateTitle(at: index) }
+        makePermanent(id)
         write(document, text: edit.text, rev: edit.rev)
     }
 
@@ -495,7 +600,7 @@ final class TabStore {
     func saveNow() {
         pendingSave?.cancel()
         pendingSave = nil
-        let session = Session(tabs: tabs, activeTab: activeId)
+        let session = currentSession()
         let store = sessionStore
         saveQueue.sync { Self.write(session, to: store) }
     }
@@ -511,9 +616,20 @@ final class TabStore {
 
     private func saveLater() {
         pendingSave = nil
-        let session = Session(tabs: tabs, activeTab: activeId)
+        let session = currentSession()
         let store = sessionStore
         saveQueue.async { Self.write(session, to: store) }
+    }
+
+    /// The session to save: a preview being replaced is saved as a normal tab (it is closed or kept as one).
+    private func currentSession() -> Session {
+        let tabs = tabs.map { document in
+            guard previewsBeingReplaced.contains(document.id) else { return document }
+            var document = document
+            document.preview = false
+            return document
+        }
+        return Session(tabs: tabs, activeTab: activeId, explorer: explorer)
     }
 
     private nonisolated static func write(_ session: Session, to store: SessionStore) {
@@ -530,6 +646,7 @@ final class TabStore {
     /// The tab list from `session.json` (or one fresh untitled tab), then the texts off the main thread.
     private func restore() {
         let session = sessionStore.load()
+        explorerSession = session.explorer
         for var document in session.tabs {
             if document.kind == .scratch {
                 insertUntitled(document, text: nil)
@@ -659,6 +776,13 @@ final class TabStore {
     /// The same file through any symlink (`/tmp` and `/private/tmp` too), for spotting a file that is already open.
     private static func resolvedPath(_ path: String) -> String {
         URL(filePath: path).resolvingSymlinksInPath().path(percentEncoded: false)
+    }
+
+    /// `path` with its folder resolved (`resolvedPath`) but its own name kept: a symlink entry stays the link, not its
+    /// target, so only a differently spelled folder above it (`/tmp` and `/private/tmp`) matches.
+    private static func resolvedEntry(_ path: String) -> String {
+        let entry = path as NSString
+        return (resolvedPath(entry.deletingLastPathComponent) as NSString).appendingPathComponent(entry.lastPathComponent)
     }
 
     // MARK: Titles

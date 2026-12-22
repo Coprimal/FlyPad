@@ -39,4 +39,22 @@ import Testing
         // A copy into its own folder is fine: it takes a copy name.
         #expect(ExplorerPaths.copyCheck(source: "/r/a", targetFolder: "/r", root: "/r") == nil)
     }
+
+    @Test func aPlainSourceInsideTheRootMayMove() {
+        #expect(ExplorerPaths.isMovableSource("/r/a.md", root: "/r"))
+        #expect(ExplorerPaths.isMovableSource("/r/a/b.md", root: "/r"))
+    }
+
+    @Test func aSourceWithAnEmptyDotOrDotDotSegmentIsRefused() {
+        #expect(!ExplorerPaths.isMovableSource("/r/../etc/passwd", root: "/r"))
+        #expect(!ExplorerPaths.isMovableSource("/r/./a.md", root: "/r"))
+        #expect(!ExplorerPaths.isMovableSource("/r//a.md", root: "/r"))
+        #expect(!ExplorerPaths.isMovableSource("r/a.md", root: "/r"))
+    }
+
+    @Test func aSourceOutsideTheRootOrTheRootItselfIsRefused() {
+        #expect(!ExplorerPaths.isMovableSource("/r", root: "/r"))
+        #expect(!ExplorerPaths.isMovableSource("/rx/a.md", root: "/r"))
+        #expect(!ExplorerPaths.isMovableSource("/other/a.md", root: "/r"))
+    }
 }

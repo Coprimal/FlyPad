@@ -31,10 +31,12 @@ struct TabBarView: View {
                                     missing: document.state == .missing
                                         || document.state == .unavailable(.missing),
                                     pinned: document.pinned,
+                                    preview: document.preview,
                                     renaming: id == model.renamingId,
                                     renameText: document.kind == .scratch
                                         ? document.customTitle ?? document.title : document.title,
                                     select: { model.select(id) },
+                                    makePermanent: { model.store.makePermanent(id) },
                                     close: { model.close(id) },
                                     commitRename: { model.commitRename(id, $0) },
                                     cancelRename: { model.cancelRename() },
@@ -154,10 +156,14 @@ private struct TabItem: View {
     /// The file was deleted or moved away: the text, if it was loaded, is kept but never written.
     let missing: Bool
     let pinned: Bool
+    /// A preview tab (an Explorer single click): its title is italic until it becomes permanent.
+    let preview: Bool
     /// Rename…: the title is a text field, prefilled with `renameText`.
     let renaming: Bool
     let renameText: String
     let select: () -> Void
+    /// A double click on the title (added to the click's select): a preview tab becomes permanent.
+    let makePermanent: () -> Void
     let close: () -> Void
     let commitRename: (String) -> Void
     let cancelRename: () -> Void
@@ -207,6 +213,7 @@ private struct TabItem: View {
         Button(action: select) {
             Text(title)
                 .font(.callout)
+                .italic(preview)
                 .strikethrough(missing)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -217,6 +224,8 @@ private struct TabItem: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // Never exclusive with the click: the tab is selected at once, the double click only adds to it.
+        .simultaneousGesture(TapGesture(count: 2).onEnded(makePermanent))
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .accessibilityValue(missing ? Text("Missing") : notSaved ? Text("Unsaved changes") : Text(""))
     }

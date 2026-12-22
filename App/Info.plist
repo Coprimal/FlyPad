@@ -14,5 +14,19 @@
 	<true/>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
+	<!-- The Explorer's private drag type (a tree row's path): SwiftUI's drop targets match declared types only. -->
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.math2it.flypad.tree-row</string>
+			<key>UTTypeDescription</key>
+			<string>FlyPad Explorer row</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

@@ -152,6 +152,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func selectNextTab() { panelController?.editor.selectAdjacent(1) }
     @objc private func selectPreviousTab() { panelController?.editor.selectAdjacent(-1) }
     @objc private func selectTab(_ sender: NSMenuItem) { panelController?.editor.select(number: sender.tag) }
+    @objc private func openFolder() { panelController?.editor.chooseFolder() }
+    @objc private func closeFolder() { panelController?.editor.explorer.closeFolder() }
+    @objc private func toggleSidebar() { panelController?.editor.explorer.toggleSidebar() }
 
     /// Updates: disabled while the updater is off (no `SUPublicEDKey` yet). File: only while the panel is shown.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -160,8 +163,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(reopenClosedTab):
             panelController?.isVisible == true && panelController?.editor.canReopenClosedTab == true
         case #selector(newTab), #selector(closeTab), #selector(saveTab), #selector(selectNextTab), #selector(selectPreviousTab),
-             #selector(selectTab(_:)):
+             #selector(selectTab(_:)), #selector(openFolder), #selector(toggleSidebar):
             panelController?.isVisible == true
+        case #selector(closeFolder):
+            panelController?.isVisible == true && panelController?.editor.explorer.root != nil
         default: true
         }
     }
@@ -199,6 +204,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let item = fileMenu.addItem(withTitle: number == 9 ? "Last Tab" : "Tab \(number)",
                                         action: #selector(selectTab(_:)), keyEquivalent: "\(number)")
             item.tag = number
+            item.target = self
+        }
+        fileMenu.addItem(.separator())
+        for (title, action, key, modifiers) in [
+            ("Open Folder…", #selector(openFolder), "o", NSEvent.ModifierFlags([.command, .shift])),
+            ("Close Folder", #selector(closeFolder), "", []),
+            ("Toggle Sidebar", #selector(toggleSidebar), "e", [.command, .shift]),
+        ] {
+            let item = fileMenu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
             item.target = self
         }
         let editMenu = NSMenu(title: "Edit")

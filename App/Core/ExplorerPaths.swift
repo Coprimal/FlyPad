@@ -80,6 +80,14 @@ enum ExplorerPaths {
         return nil
     }
 
+    /// True when `source` may be moved or copied by the Explorer: a plain absolute path (starts with "/", no empty, "."
+    /// or ".." segment) inside `root` and not `root` itself. A dragged path comes from a pasteboard any app can write.
+    static func isMovableSource(_ source: String, root: String) -> Bool {
+        guard source.hasPrefix("/"), source.count > 1, source != root, isInside(source, root) else { return false }
+        return !source.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+            .contains { $0.isEmpty || $0 == "." || $0 == ".." }
+    }
+
     // MARK: - Helpers
 
     /// `folder` with one trailing "/": the prefix of every path under it (also for a root of "/").

@@ -22,6 +22,8 @@ final class PanelEditorModel {
     }
 
     let store = TabStore(sessionStore: SessionStore(base: AppPaths.dataDirectory))
+    /// The Explorer sidebar, created after the store (so after its restore): its creation restores the saved folder.
+    let explorer: ExplorerModel
     /// Wrap for all tabs: the "Wrap long lines" setting (`Preferences.wordWrap`), which the toolbar toggle also writes.
     private(set) var wrap = Preferences.wordWrap
     /// The active tab's editor shows its content; the placeholder card shows until then.
@@ -46,6 +48,12 @@ final class PanelEditorModel {
 
     @ObservationIgnored let host = EditorHost()
     @ObservationIgnored var onEscape: (() -> Void)?
+    /// The Explorer sidebar was shown or hidden (toggle, Open/Close Folder): the panel is placed again.
+    @ObservationIgnored var onSidebarChanged: (() -> Void)?
+    /// The sidebar divider drag ended: the sizes are saved (the panel frame is unchanged).
+    @ObservationIgnored var onSidebarResizeEnded: (() -> Void)?
+    /// The Explorer tree has the keyboard (`ExplorerView`): ⌘C, ⌘X, ⌘V and ⌘⌫ act on the tree.
+    @ObservationIgnored var explorerHasFocus = false
     /// The tab a show or a switch waits for.
     @ObservationIgnored private var pendingTab: UUID?
     @ObservationIgnored private var focusOnReady = false
@@ -58,6 +66,9 @@ final class PanelEditorModel {
     @ObservationIgnored private var tail: Task<Void, Never>?
     /// The tab shortcuts while the panel is shown.
     @ObservationIgnored private var keyMonitor: Any?
+
+    /// The Explorer sidebar's visible width: 0 while hidden.
+    var sidebarWidth: CGFloat { explorer.visible ? explorer.width : 0 }
 
     /// The Settings tab is active: the web view stays in the hierarchy, hidden, and Settings shows in its place.
     var isSettingsActive: Bool { store.activeDocument?.kind == .settings }
@@ -81,6 +92,8 @@ final class PanelEditorModel {
     }
 
     init() {
+        explorer = ExplorerModel(store: store)
+        explorer.editor = self
         host.onPageLoaded = { [weak self] reopen in self?.pageLoaded(reopen) }
         host.onPageReset = { [weak self] in self?.pageReset() }
         host.onReady = { [weak self] tabId, milliseconds in self?.tabReady(tabId, milliseconds: milliseconds) }
@@ -139,17 +152,127 @@ final class PanelEditorModel {
 
     /// Dropped files (and Debug's `open`), in order: each gets its tab (or its open tab), the last one is shown. New
     /// tabs open from `index` on (dropped on the tab row), else at the end. The tab and its placeholder show at once;
-    /// the file is read off the main thread.
+    /// the file is read off the main thread. A dropped folder opens in the Explorer instead (the first one).
     func open(_ urls: [URL], at index: Int? = nil) {
+        let isFolder = { (url: URL) in (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+        if let folder = urls.first(where: isFolder) { explorer.openFolder(folder.path(percentEncoded: false)) }
         let previous = store.activeId
         var next = index
-        for url in urls {
+        for url in urls where !isFolder(url) {
             let count = store.tabs.count
             let id = store.open(url, at: next)
             // A new tab: the next one goes right after it.
             if next != nil, store.tabs.count > count { next = store.index(of: id).map { $0 + 1 } }
         }
         if store.activeId != previous { activeTabChanged() }
+    }
+
+    // MARK: Explorer
+
+    /// An Explorer single click (`focus` false) or a keyboard/double-click open (`focus` true). The file's open tab
+    /// (the preview itself included: a re-click, or the single tap of a double click) is only selected, and nothing is
+    /// replaced or closed. Else a new preview tab takes the place of the current preview (`TabOrder.previewSlot`), or
+    /// goes at the end; it and its placeholder show in this frame. The replaced preview is flushed after that
+    /// (`finishReplacing`). `focus`: the editor takes the keyboard once ready; else it stays where it is (the tree).
+    @discardableResult
+    func openPreview(_ url: URL, focus: Bool) -> UUID {
+        let path = url.standardized.path(percentEncoded: false)
+        if let existing = store.tab(openingFile: path) {
+            if existing != store.activeId {
+                store.select(existing)
+                activeTabChanged(focus: focus)
+            } else if focus {
+                focusWhenReady(existing)
+            }
+            return existing
+        }
+        let slot = TabOrder.previewSlot(tabs: store.tabs, unsaved: store.unsaved,
+                                        excluding: store.previewsBeingReplaced)
+        let replaced = slot.map { store.tabs[$0].id }
+        if let replaced { store.previewsBeingReplaced.insert(replaced) }
+        let id = store.insertPreview(url, inPlaceOf: replaced)
+        activeTabChanged(focus: focus)
+        if let replaced { finishReplacing(replaced) }
+        return id
+    }
+
+    /// An Explorer double click: the file's tab (opened as `openPreview` does), made permanent.
+    func openPermanent(_ url: URL, focus: Bool) {
+        store.makePermanent(openPreview(url, focus: focus))
+    }
+
+    /// Rename or move of a file or folder in the Explorer (`TabStore.relocate`). On success each re-pathed tab's
+    /// editor is refreshed (its kind or language may change with the name), and the tab of a renamed file becomes
+    /// permanent. `done` gets the store's result.
+    func relocate(from: String, to: String, done: @escaping @MainActor @Sendable (Bool) -> Void) {
+        let before = store.tabs
+        store.relocate(from: from, to: to) { [weak self] ok in
+            if ok, let self {
+                for document in before where document.path == from { store.makePermanent(document.id) }
+                let moved = before.filter { document in
+                    store.document(document.id).map { $0.path != document.path } ?? false
+                }
+                enqueue { [self] in
+                    for document in moved { await refreshEditor(document.id, before: document) }
+                }
+            }
+            done(ok)
+        }
+    }
+
+    /// The preview a new one replaced: its editor is flushed outside the host queue, as `close` does, so this never
+    /// waits behind the new tab's read. An edit that landed (or a pin, or the tab shown again meanwhile) keeps it as a
+    /// normal tab; else it closes the usual way without going to Reopen Closed Tab. Either way it leaves
+    /// `previewsBeingReplaced`.
+    private func finishReplacing(_ id: UUID) {
+        let tabId = id.uuidString
+        Task { [self] in
+            for edit in await host.flush(tabId) { store.apply(edit) }
+            store.previewsBeingReplaced.remove(id)
+            guard let document = store.document(id) else { return }
+            if !document.preview || document.pinned || store.unsaved.contains(id) || store.activeId == id {
+                store.makePermanent(id)
+                Log.tabs.notice("preview kept tabId=\(tabId, privacy: .public)")
+            } else {
+                Log.tabs.notice("preview replaced tabId=\(tabId, privacy: .public)")
+                performClose(id, remember: false)
+            }
+        }
+    }
+
+    /// The active tab's editor takes the keyboard: now when it shows its content, else once it is ready.
+    private func focusWhenReady(_ id: UUID) {
+        guard id == store.activeId, host.container.window?.isKeyWindow == true else { return }
+        if isContentReady {
+            Task { await host.focus() }
+        } else if pendingTab == id {
+            focusOnReady = true
+        }
+    }
+
+    /// Open Folder… (⇧⌘O, the Explorer's "⋯" menu, the File menu): a folder sheet on the panel; the chosen folder
+    /// opens in the Explorer.
+    func chooseFolder() {
+        cancelRename()
+        guard let window = host.container.window, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Open"
+        if let root = explorer.root { panel.directoryURL = URL(filePath: root) }
+        // An LSUIElement app with a non-activating panel: the sheet takes typing only once FlyPad is active.
+        NSApp.activate(ignoringOtherApps: true)
+        Log.panel.notice("open folder panel shown")
+        panel.beginSheetModal(for: window) { [weak self] response in
+            MainActor.assumeIsolated {
+                guard response == .OK, let url = panel.url else {
+                    Log.panel.notice("open folder cancelled")
+                    return
+                }
+                self?.explorer.openFolder(url.path(percentEncoded: false))
+            }
+        }
     }
 
     // MARK: Files dropped on the tab row
@@ -257,17 +380,18 @@ final class PanelEditorModel {
 
     /// Removes the tab at once, then takes its unsent edit (`flush`), so it is written before the store trashes or
     /// deletes an untitled tab's file, and closes its editor. The Settings tab has no editor: it is just removed.
-    private func performClose(_ id: UUID) {
+    /// `remember: false` (a replaced preview) keeps it out of Reopen Closed Tab.
+    private func performClose(_ id: UUID, remember: Bool = true) {
         let previous = store.activeId
         let isSettings = store.document(id)?.kind == .settings
         store.close(id)
         if isSettings {
-            store.finishClose(id)
+            store.finishClose(id, remember: remember)
         } else {
             let tabId = id.uuidString
             enqueue { [self] in
                 for edit in await host.flush(tabId) { store.apply(edit) }
-                store.finishClose(id)
+                store.finishClose(id, remember: remember)
                 await host.close(tabId)
             }
         }
@@ -681,9 +805,12 @@ final class PanelEditorModel {
     // MARK: Switching
 
     /// A click (or shortcut, menu, debug command) changed the active tab: the placeholder shows in this frame.
-    private func activeTabChanged() {
-        focusOnReady = host.container.window?.isKeyWindow == true
+    /// `focus` false (an Explorer preview): the editor does not take the keyboard once ready. The Explorer reveals the
+    /// new active file.
+    private func activeTabChanged(focus: Bool = true) {
+        focusOnReady = focus && host.container.window?.isKeyWindow == true
         beginWait(resetContent: true)
+        explorer.revealActiveTab()
     }
 
     /// Starts waiting for the active tab while the panel is shown; a tab without an editor is done at once.
@@ -819,7 +946,8 @@ final class PanelEditorModel {
     // MARK: Shortcuts
 
     /// ⌘T, ⌘W, ⌘S, ⌘1-⌘9, ⌃Tab and ⌃⇧Tab while the panel is key. A local monitor sees them before the web view, so the
-    /// page can never take them, and ⌘W never reaches the panel window.
+    /// page can never take them, and ⌘W never reaches the panel window. Also ⇧⌘E (sidebar) and ⇧⌘O (Open Folder…), and,
+    /// while the Explorer tree has the keyboard, ⌘C, ⌘X and ⌘V before the Edit menu takes them, and ⌘⌫ (delete).
     private func addKeyMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -849,6 +977,25 @@ final class PanelEditorModel {
             }
             return Self.isTabShortcut(key)
         }
+        // Esc in the Explorer: ends its name field, else clears its filter; else the panel takes it and hides.
+        if key.keyCode == 53, explorer.nameField != nil || treeHasKeyboard(window), explorer.handleEscape() {
+            return true
+        }
+        if key.modifiers == .command, let character = key.character, ["c", "x", "v"].contains(character),
+           explorer.nameField == nil, treeHasKeyboard(window) {
+            switch character {
+            case "c": explorer.copySelection()
+            case "x": explorer.cutSelection()
+            default: explorer.paste()
+            }
+            return true
+        }
+        // ⌘⌫ (Backspace, by key code) deletes the tree's selection; the tree's `onKeyPress` missed it (Backspace's
+        // characters are U+007F, `KeyEquivalent.delete` is U+0008). The editor keeps its own ⌘⌫.
+        if key.keyCode == 51, key.modifiers == .command, explorer.nameField == nil, treeHasKeyboard(window) {
+            explorer.deleteSelection()
+            return true
+        }
         if key.keyCode == 48 {
             // Tab, matched by key code: its characters change with Shift.
             switch key.modifiers {
@@ -858,8 +1005,13 @@ final class PanelEditorModel {
             }
             return true
         }
-        if key.modifiers == [.command, .shift], key.character == "t" {
-            reopenClosedTab()
+        if key.modifiers == [.command, .shift] {
+            switch key.character {
+            case "t": reopenClosedTab()
+            case "e": explorer.toggleSidebar()
+            case "o": chooseFolder()
+            default: return false
+            }
             return true
         }
         guard key.modifiers == .command, let character = key.character else { return false }
@@ -872,6 +1024,13 @@ final class PanelEditorModel {
             select(number: number)
         }
         return true
+    }
+
+    /// The Explorer tree has the keyboard: its focus, unless the web view took the first responder since.
+    private func treeHasKeyboard(_ window: NSWindow) -> Bool {
+        guard explorerHasFocus, explorer.visible else { return false }
+        guard let responder = window.firstResponder as? NSView else { return true }
+        return !responder.isDescendant(of: host.container)
     }
 
     /// ⌃Tab, ⌃⇧Tab, ⌘T, ⌘⇧T, ⌘W, ⌘S or ⌘1-⌘9.
@@ -906,8 +1065,9 @@ private struct TabKey: Sendable {
     }
 }
 
-/// The tab bar (with New Tab, Minimize and Pin), a hairline, the toolbar band (the file's path, TOC, WYSIWYG/Source, Wrap,
-/// More), a hairline and the editor, both edge to edge. The tab row starts 8 pt under the panel's top edge, over the hidden title bar (the top safe area is
+/// The tab bar (with New Tab, Minimize and Pin), a hairline, then the Explorer sidebar when shown (a draggable divider
+/// on its right) beside the toolbar band (sidebar toggle, the file's path, TOC, WYSIWYG/Source, Wrap, More), a
+/// hairline and the editor, both edge to edge. The tab row starts 8 pt under the panel's top edge, over the hidden title bar (the top safe area is
 /// ignored); a double-click on its empty space (not on a tab or a button) resets the size. Until the active tab is
 /// ready a placeholder covers the (transparent) web view; a new one per tab, so its spinner delay restarts at each
 /// switch.
@@ -922,6 +1082,8 @@ struct PanelRootView: View {
     let updater: Updater
     let onResetSize: () -> Void
     let onMinimize: () -> Void
+    /// The width under the tab row (sidebar, divider and editor): the divider drag leaves the editor its minimum.
+    @State private var contentWidth: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -933,6 +1095,30 @@ struct PanelRootView: View {
             Rectangle()
                 .fill(Palette.surfaceBorder)
                 .frame(height: 1)
+            HStack(spacing: 0) {
+                if model.explorer.visible {
+                    ExplorerView(model: model)
+                        .frame(width: model.explorer.width)
+                    SidebarDivider(explorer: model.explorer, maxWidth: sidebarMaxWidth)
+                        // Its grab area overlaps the sidebar's edge.
+                        .zIndex(1)
+                }
+                editorColumn
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+        }
+        // Up to the panel's top edge: the hidden title bar would leave an empty band over the tabs.
+        .ignoresSafeArea(.container, edges: .top)
+    }
+
+    /// The divider drag's limit: `ExplorerModel.maxWidth`, and the editor keeps `EdgeSnap.minPanelSize.width`.
+    private var sidebarMaxWidth: CGFloat {
+        max(ExplorerModel.minWidth, min(ExplorerModel.maxWidth, contentWidth - 1 - EdgeSnap.minPanelSize.width))
+    }
+
+    /// The toolbar, a hairline and the editor, right of the sidebar.
+    private var editorColumn: some View {
+        VStack(spacing: 0) {
             // The toolbar band, edge to edge, its content lined up with the tab row's.
             toolbar
                 .padding(.leading, Self.tabRowInsets.leading)
@@ -964,14 +1150,17 @@ struct PanelRootView: View {
             }
             .clipped()
         }
-        // Up to the panel's top edge: the hidden title bar would leave an empty band over the tabs.
-        .ignoresSafeArea(.container, edges: .top)
     }
 
-    /// Left: the active file's path ("~/…" under the home folder; none for an untitled tab or Settings). Right-aligned:
+    /// Left: the sidebar toggle and the active file's path ("~/…" under the home folder; none for an untitled tab or
+    /// Settings). Right-aligned:
     /// the table of contents (Markdown), the view switch (Markdown), Wrap, and "⋯" with the active tab's menu.
     private var toolbar: some View {
         HStack(spacing: 6) {
+            ToolbarToggle(systemImage: "sidebar.left", help: "Toggle Sidebar (⇧⌘E)", isOn: model.explorer.visible,
+                          shortcut: nil) {
+                model.explorer.toggleSidebar()
+            }
             if let path = model.store.activeDocument?.path {
                 Text((path as NSString).abbreviatingWithTildeInPath)
                     .font(.callout)
@@ -1027,6 +1216,39 @@ struct PanelRootView: View {
         image.isTemplate = true
         return image
     }()
+}
+
+/// The hairline between the Explorer sidebar and the editor. Dragging it (a grab area over the sidebar's edge) sets the
+/// sidebar's width live, between `ExplorerModel.minWidth` and `maxWidth`, trading width with the editor; the panel's
+/// frame is left alone. The end of the drag saves it (`ExplorerModel.endResize`).
+private struct SidebarDivider: View {
+    let explorer: ExplorerModel
+    let maxWidth: CGFloat
+    /// The sidebar's width when the drag started.
+    @State private var startWidth: CGFloat?
+
+    var body: some View {
+        Rectangle()
+            .fill(Palette.surfaceBorder)
+            .frame(width: 1)
+            .overlay(alignment: .trailing) {
+                Color.clear
+                    .frame(width: 6)
+                    .contentShape(Rectangle())
+                    .pointerStyle(.columnResize)
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { value in
+                                let start = startWidth ?? explorer.width
+                                startWidth = start
+                                explorer.setWidth(min(start + value.translation.width, maxWidth))
+                            }
+                            .onEnded { _ in
+                                startWidth = nil
+                                explorer.endResize()
+                            })
+            }
+    }
 }
 
 /// The table of contents: a button that lists the active Markdown tab's headings (read from its editor when the
