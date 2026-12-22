@@ -21,6 +21,15 @@ struct TabBarView: View {
 
     var body: some View {
         HStack(spacing: 4) {
+            // The sidebar toggle, at the row's left edge, set apart from the tabs by a hairline.
+            ToolbarToggle(systemImage: "sidebar.left", help: "Toggle Sidebar (⇧⌘E)", isOn: model.explorer.visible,
+                          shortcut: nil) {
+                model.explorer.toggleSidebar()
+            }
+            Rectangle()
+                .fill(Palette.surfaceBorder)
+                .frame(width: 1, height: 16)
+                .padding(.horizontal, 2)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 2) {

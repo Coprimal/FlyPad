@@ -1109,6 +1109,7 @@ struct PanelRootView: View {
     /// The width under the tab row (sidebar, divider and editor), read on the hairline above them, which always takes the
     /// panel's width (never on their row, which would feed back): the divider drag leaves the editor its minimum.
     @State private var contentWidth: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1123,17 +1124,24 @@ struct PanelRootView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
             HStack(spacing: 0) {
                 if model.explorer.visible {
-                    ExplorerView(model: model)
-                        .frame(width: sidebarWidth)
-                    SidebarDivider(explorer: model.explorer, width: sidebarWidth, maxWidth: sidebarMaxWidth)
-                        // Its grab area overlaps the sidebar's edge.
-                        .zIndex(1)
+                    HStack(spacing: 0) {
+                        ExplorerView(model: model)
+                            .frame(width: sidebarWidth)
+                        SidebarDivider(explorer: model.explorer, width: sidebarWidth, maxWidth: sidebarMaxWidth)
+                            // Its grab area overlaps the sidebar's edge.
+                            .zIndex(1)
+                    }
+                    // Slides in from the panel's left edge while the editor gives up its width (and back out).
+                    .transition(.move(edge: .leading))
                 }
                 editorColumn
                     // Never wider than what the sidebar leaves it: what doesn't fit is cut on the right.
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     .clipped()
             }
+            // Only showing or hiding the sidebar animates: a divider drag or a panel resize follows at once.
+            .animation(reduceMotion ? nil : Motion.standard, value: model.explorer.visible)
+            .clipped()
         }
         // Up to the panel's top edge: the hidden title bar would leave an empty band over the tabs.
         .ignoresSafeArea(.container, edges: .top)
@@ -1158,7 +1166,7 @@ struct PanelRootView: View {
                 .padding(.leading, Self.tabRowInsets.leading)
                 .padding(.trailing, 6)
                 .padding(.vertical, 4)
-                // Too narrow for its buttons: cut on the right, the sidebar toggle stays.
+                // Too narrow for its buttons: cut on the right, the path stays.
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .background(Palette.toolbarFill)
             Rectangle()
@@ -1188,15 +1196,10 @@ struct PanelRootView: View {
         }
     }
 
-    /// Left: the sidebar toggle and the active file's path ("~/…" under the home folder; none for an untitled tab or
-    /// Settings). Right-aligned:
+    /// Left: the active file's path ("~/…" under the home folder; none for an untitled tab or Settings). Right-aligned:
     /// the table of contents (Markdown), the view switch (Markdown), Wrap, and "⋯" with the active tab's menu.
     private var toolbar: some View {
         HStack(spacing: 6) {
-            ToolbarToggle(systemImage: "sidebar.left", help: "Toggle Sidebar (⇧⌘E)", isOn: model.explorer.visible,
-                          shortcut: nil) {
-                model.explorer.toggleSidebar()
-            }
             if let path = model.store.activeDocument?.path {
                 Text((path as NSString).abbreviatingWithTildeInPath)
                     .font(.callout)
