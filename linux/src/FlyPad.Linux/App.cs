@@ -291,6 +291,8 @@ internal sealed class App
             _updates?.Dispose();
             _shortcuts?.Stop();
             _documents?.Store.SaveNow();
+            // The Explorer's folder watchers stop.
+            _documents?.Explorer.Dispose();
             // Settings are written on the thread pool: wait for the queued writes (the last drop or resize).
             _settings?.WhenWritten().Wait(TimeSpan.FromSeconds(2));
         }

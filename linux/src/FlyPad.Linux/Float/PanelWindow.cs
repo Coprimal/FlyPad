@@ -91,6 +91,20 @@ internal sealed class PanelWindow
 
     public void SetBody(Gtk.Widget body) => _body.Append(body);
 
+    /// <summary>The visible sidebar's width in px (0 while hidden): part of the default size and of every live resize's
+    /// minimum width. Set by the PanelController.</summary>
+    public Func<double> SidebarWidth
+    {
+        get => _sidebarWidth;
+        set
+        {
+            _sidebarWidth = value;
+            Window.SetDefaultSize((int)Math.Round(EdgeSnap.DefaultPanelSize.Width + value()), (int)EdgeSnap.DefaultPanelSize.Height);
+        }
+    }
+
+    private Func<double> _sidebarWidth = () => 0;
+
     /// <summary>The window became (in)active.</summary>
     public event Action<bool>? ActiveChanged;
 
@@ -119,7 +133,7 @@ internal sealed class PanelWindow
     public event Action? FirstFramePainted;
 
     /// <summary>
-    /// Places the panel at <paramref name="frame"/> (logical px) and shows it. The X window is created and placed before the
+    /// Places the panel at <paramref name="frame"/> (logical px, the sidebar included) and shows it. The X window is created and placed before the
     /// map, and again right after it (a window manager may place a window at its map). The frame of the card is the
     /// native placeholder; <see cref="FirstFramePainted"/> follows once it is painted.
     /// </summary>
@@ -274,7 +288,7 @@ internal sealed class PanelWindow
             var bottom = start.Bottom + (side.HasFlag(Side.Bottom) ? dy : 0);
             var proposed = new ScreenRect(left, top, right - left, bottom - top);
             var anchor = _anchor();
-            var frame = EdgeSnap.LiveResizedPanelFrame(proposed, anchor.Button, anchor.Edge, anchor.Work);
+            var frame = EdgeSnap.LiveResizedPanelFrame(proposed, anchor.Button, anchor.Edge, anchor.Work, _sidebarWidth());
             _x11.MoveResize(frame, scale);
             last = frame;
         };

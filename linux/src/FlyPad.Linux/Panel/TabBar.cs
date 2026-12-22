@@ -1,4 +1,4 @@
-// The tab row: tab capsules (close button, pin mark or unsaved dot, struck-through when missing), the New Tab, Minimize
+// The tab row: tab capsules (close button, pin mark or unsaved dot, struck-through when missing, italic while a preview), the New Tab, Minimize
 // and Pin buttons. Mac: App/Panel/TabBarView.swift. The capsules are reused by tab id and updated only when a tab's snapshot
 // changed (TabStore raises Changed on every draft write), so a rename field, a drag or a hover is never rebuilt under the user.
 using System.Diagnostics;
@@ -26,6 +26,8 @@ internal sealed class TabBar
     private const int MaxSpareCapsules = 4;
     private readonly Gtk.Button _pin = Gtk.Button.New();
     private TabRowState _state = new([]);
+    /// <summary>The preview tabs (an Explorer single click) as last drawn: their title is italic (not part of <see cref="TabChip"/>).</summary>
+    private HashSet<Guid> _previews = [];
     private Guid? _renaming;
     private IDisposable? _renameBusy;
     private Guid? _lastActive;
@@ -126,8 +128,10 @@ internal sealed class TabBar
     {
         var state = TabRowState.From(_docs.Store.Tabs, _docs.Store.ActiveId, _docs.Store.Unsaved);
         var renaming = _docs.RenamingId;
-        if (state.Equals(_state) && renaming == _renaming && _capsules.Count == state.Tabs.Count) return;
+        var previews = _docs.Store.Tabs.Where(tab => tab.Preview).Select(tab => tab.Id).ToHashSet();
+        if (state.Equals(_state) && renaming == _renaming && _capsules.Count == state.Tabs.Count && previews.SetEquals(_previews)) return;
         _state = state;
+        _previews = previews;
         if (renaming != _renaming) SetRenaming(renaming);
 
         var ids = state.Tabs.Select(chip => chip.Id).ToHashSet();
@@ -149,7 +153,7 @@ internal sealed class TabBar
                 _capsules[chip.Id] = capsule;
                 _tabs.Append(capsule.Root);
             }
-            capsule.Apply(chip, renaming == chip.Id);
+            capsule.Apply(chip, renaming == chip.Id, previews.Contains(chip.Id));
             _tabs.ReorderChildAfter(capsule.Root, previous?.Root);
             previous = capsule;
         }
@@ -201,14 +205,16 @@ internal sealed class TabBar
 
     // ---- Capsule gestures --------------------------------------------------------------------------------------
 
-    private void Pressed(Guid id, int button, Capsule capsule, double x, double y)
+    private void Pressed(Guid id, int button, int presses, Capsule capsule, double x, double y)
     {
         if (_renaming == id) return;
         switch (button)
         {
             case 1:
-                // The click acts at once; a drag that follows only reorders.
+                // The click acts at once; a drag that follows only reorders. A double click adds "make permanent" (a preview
+                // tab becomes a normal one) to the first click's select, never instead of it.
                 _docs.Select(id);
+                if (presses == 2) _docs.MakePermanent(id);
                 break;
             case 3:
                 if (_docs.Store.Find(id) is { } document)
@@ -322,6 +328,7 @@ internal sealed class TabBar
             Root = Gtk.Box.New(Gtk.Orientation.Horizontal, 2);
             Root.AddCssClass("fp-tab");
 
+            _title.AddCssClass("fp-title");
             _title.SetEllipsize(Pango.EllipsizeMode.End);
             _title.SetMaxWidthChars(22);
             _title.SetXalign(0);
@@ -369,7 +376,8 @@ internal sealed class TabBar
             var click = Gtk.GestureClick.New();
             _click = click;
             click.SetButton(0);
-            click.OnPressed += (gesture, args) => Busy.Safe("tab press", () => _owner.Pressed(_id, (int)gesture.GetCurrentButton(), this, args.X, args.Y));
+            click.OnPressed += (gesture, args) => Busy.Safe("tab press",
+                () => _owner.Pressed(_id, (int)gesture.GetCurrentButton(), args.NPress, this, args.X, args.Y));
             click.OnReleased += (gesture, _) => Busy.Safe("tab release", () => _owner.Released(_id, (int)gesture.GetCurrentButton()));
             Root.AddController(click);
 
@@ -398,7 +406,7 @@ internal sealed class TabBar
 
         public void Reuse(Guid id) => _id = id;
 
-        public void Apply(TabChip chip, bool renaming)
+        public void Apply(TabChip chip, bool renaming, bool preview)
         {
             var before = _chip;
             _chip = chip;
@@ -412,6 +420,7 @@ internal sealed class TabBar
             Toggle("missing", chip.Missing);
             Toggle("unsaved", chip.Unsaved);
             Toggle("pinned", chip.Pinned);
+            Toggle("preview", preview);
             _title.SetTooltipText(chip.Label);
             if (before is null || before.Label != chip.Label)
             {

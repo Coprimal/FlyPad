@@ -14,7 +14,9 @@ namespace FlyPad.Linux.Float;
 /// while a FlyPad dialog, popover or menu is open or a portal request is pending (<see cref="BeginBusy"/>, and any other
 /// active FlyPad window). A button click within <see cref="ReopenGuard"/> of a focus-loss hide does not open it again.
 /// Esc always hides, even pinned, except while the page takes it (<see cref="PageTakesEscape"/>: its find widget is open
-/// on a document tab), to close the widget. UI thread only.
+/// on a document tab), to close the widget, and while the Explorer takes it (<see cref="ExplorerEscape"/>: its rename is
+/// cancelled, else its filter cleared). The panel's width is the saved editor size plus the visible sidebar
+/// (<see cref="SidebarWidth"/>) on every placement. UI thread only.
 /// </summary>
 internal sealed class PanelController
 {
@@ -44,7 +46,7 @@ internal sealed class PanelController
         _settings = settings;
         panel.ActiveChanged += OnActiveChanged;
         panel.EscapePressed += OnEscape;
-        panel.EscapePassThrough = () => _busy > 0 || PageTakesEscape?.Invoke() == true;
+        panel.EscapePassThrough = () => _busy > 0 || PageTakesEscape?.Invoke() == true || ExplorerHasEscape?.Invoke() == true;
         panel.Resized += OnResized;
         panel.MoveStarted += () => _moved = false;
         panel.Moving += MoveButtonAlong;
@@ -67,6 +69,22 @@ internal sealed class PanelController
     public event Action? Hidden;
 
     public bool IsShown => _panel.IsShown;
+
+    /// <summary>The visible sidebar's width in px (0 while hidden): added to the saved editor size on every placement, and
+    /// given to the panel's live resize.</summary>
+    public Func<double> SidebarWidth
+    {
+        get => _sidebarWidth;
+        set
+        {
+            _sidebarWidth = value;
+            _panel.SidebarWidth = value;
+        }
+    }
+
+    private Func<double> _sidebarWidth = () => 0;
+
+    private double Sidebar => _sidebarWidth();
 
     /// <summary>The panel stays open when it loses the focus. Persisted.</summary>
     public bool Pinned
@@ -100,7 +118,7 @@ internal sealed class PanelController
         if (IsShown) return;
         Displays.Revalidate();
         PanelAnchor anchor = Anchor();
-        _panel.Present(EdgeSnap.PanelFrame(SavedSize(), anchor.Button, anchor.Edge, anchor.Work));
+        _panel.Present(EdgeSnap.PanelFrame(SavedSize(), anchor.Button, anchor.Edge, anchor.Work, Sidebar));
         Log.Event("panel presented");
         Ui.After(FocusWait, () =>
         {
@@ -142,9 +160,18 @@ internal sealed class PanelController
     /// <summary>Whether the page takes Esc now (its find widget is open and the page has the keyboard).</summary>
     public Func<bool>? PageTakesEscape { get; set; }
 
+    /// <summary>Whether the Explorer takes Esc itself now: its rename or filter is open and it has the keyboard (its own key
+    /// handlers act on Esc then).</summary>
+    public Func<bool>? ExplorerHasEscape { get; set; }
+
+    /// <summary>Esc that reached the panel: true when the Explorer took it (cancelled its rename, else cleared its filter),
+    /// so the panel stays. Order: cancel rename, clear filter, hide panel.</summary>
+    public Func<bool>? ExplorerEscape { get; set; }
+
     private void OnEscape()
     {
         if (_busy > 0) return;
+        if (ExplorerEscape?.Invoke() == true) return;
         Hide();
     }
 
@@ -198,13 +225,38 @@ internal sealed class PanelController
     private void PlaceAnchored()
     {
         var anchor = Anchor();
-        _panel.SetFrame(EdgeSnap.PanelFrame(SavedSize(), anchor.Button, anchor.Edge, anchor.Work));
+        _panel.SetFrame(EdgeSnap.PanelFrame(SavedSize(), anchor.Button, anchor.Edge, anchor.Work, Sidebar));
     }
 
+    /// <summary>A live resize ended: the editor's part of the frame is saved (the sidebar is added again on every placement).</summary>
     private void OnResized(ScreenSize size)
     {
-        _settings.Update(settings => settings with { PanelSize = size });
-        Log.Event("panel resized", ("w", size.Width), ("h", size.Height));
+        var editor = size with { Width = size.Width - Sidebar };
+        _settings.Update(settings => settings with { PanelSize = editor });
+        Log.Event("panel resized", ("w", editor.Width), ("h", editor.Height), ("sidebar", Sidebar));
+    }
+
+    // ---- Sidebar ------------------------------------------------------------------------------------------------
+
+    /// <summary>The sidebar was shown or hidden (toggle, Open Folder, Close Folder): an open panel is placed again at the
+    /// saved editor size plus the sidebar (a hidden one is placed by the next <see cref="Show"/>). The saved size is left
+    /// alone, so toggles never add up.</summary>
+    public void SidebarChanged()
+    {
+        if (!IsShown || _dragWithPanel || _moved) return;
+        PlaceAnchored();
+        Log.Event("panel sidebar", ("sidebar", Sidebar));
+    }
+
+    /// <summary>A divider drag ended: the panel frame stays and its editor part is saved as the panel width (the Explorer
+    /// saves the sidebar width), so the next open has the same total width. The saved height stays. Never re-places.</summary>
+    public void SidebarResizeEnded()
+    {
+        if (!IsShown || _panel.Frame is not { } frame) return;
+        var saved = SavedSize();
+        var width = Math.Round(frame.Width) - Sidebar;
+        _settings.Update(settings => settings with { PanelSize = saved with { Width = width } });
+        Log.Event("panel sidebar resized", ("w", width), ("sidebar", Sidebar));
     }
 
     /// <summary>Back to the default size, anchored to the button; the saved size is dropped.</summary>
@@ -223,7 +275,7 @@ internal sealed class PanelController
         if (!_dragWithPanel || !IsShown) return;
         var display = _button.Display;
         var button = _button.Frame;
-        _panel.SetFrame(EdgeSnap.PanelFrame(SavedSize(), button, EdgeSnap.EdgeForButton(button, display.WorkArea), display.WorkArea));
+        _panel.SetFrame(EdgeSnap.PanelFrame(SavedSize(), button, EdgeSnap.EdgeForButton(button, display.WorkArea), display.WorkArea, Sidebar));
     }
 
     /// <summary>The button was dropped: an open panel opens at it again.</summary>
@@ -235,7 +287,8 @@ internal sealed class PanelController
     }
 
     /// <summary>
-    /// The tab row moves the panel; the button goes along centred on it, on the panel's side that faces the nearer screen
+    /// The tab row moves the panel; the button goes along centred on its editor part (right of the sidebar, so the drop
+    /// never shifts the panel), on the panel's side that faces the nearer screen
     /// edge, or the other side when only that one has room (<see cref="EdgeSnap.EdgeForPanel"/>).
     /// </summary>
     private void MoveButtonAlong(ScreenRect frame)
@@ -247,7 +300,7 @@ internal sealed class PanelController
         var buttonY = edge == ButtonEdge.Top
             ? frame.Top - EdgeSnap.PanelGap - FloatingButtonWindow.Size
             : frame.Bottom + EdgeSnap.PanelGap;
-        _button.DragTo(frame.MidX - FloatingButtonWindow.Size / 2, buttonY, display);
+        _button.DragTo(EdgeSnap.EditorMidX(frame, Sidebar) - FloatingButtonWindow.Size / 2, buttonY, display);
     }
 
     /// <summary>After a move the button stays where it went, on the panel's side it took (both saved), and the panel opens at it again.</summary>

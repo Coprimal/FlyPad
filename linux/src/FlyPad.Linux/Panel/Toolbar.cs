@@ -1,4 +1,4 @@
-// The toolbar under the tab row: the active file's path, the Update button slot, the table of contents, the WYSIWYG/Source
+// The toolbar under the tab row: the sidebar toggle, the active file's path, the Update button slot, the table of contents, the WYSIWYG/Source
 // switch, Wrap and the More menu. Mac: `toolbar`, TOCButton and ModeSwitch in App/Panel/PanelRootView.swift.
 using FlyPad.Core;
 using FlyPad.Core.Bridge;
@@ -14,6 +14,7 @@ internal sealed class Toolbar
     private readonly DocumentsController _docs;
     private readonly Func<IDisposable> _beginBusy;
     private readonly TabMenu _menu;
+    private readonly Gtk.Button _sidebar = Gtk.Button.NewFromIconName("sidebar-show-symbolic");
     private readonly Gtk.Label _path = Gtk.Label.New("");
     private readonly Gtk.MenuButton _toc = Gtk.MenuButton.New();
     private readonly Gtk.Box _tocList = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
@@ -40,6 +41,13 @@ internal sealed class Toolbar
         Widget = Gtk.Box.New(Gtk.Orientation.Horizontal, 6);
         Widget.AddCssClass("fp-toolbar");
         menu.AttachTo(Widget);
+
+        _sidebar.SetTooltipText("Toggle Sidebar (Ctrl+Shift+E)");
+        _sidebar.SetFocusOnClick(false);
+        _sidebar.AddCssClass("flat");
+        _sidebar.AddCssClass("fp-tool");
+        _sidebar.OnClicked += (_, _) => Busy.Safe("sidebar toggle", () => _docs.Explorer.ToggleSidebar());
+        Widget.Append(_sidebar);
 
         _path.SetEllipsize(Pango.EllipsizeMode.Middle);
         _path.SetXalign(0);
@@ -168,6 +176,9 @@ internal sealed class Toolbar
         Mark(_wrap, _docs.Wrap);
         UpdateMore(document);
     }
+
+    /// <summary>The sidebar toggle shows whether the Explorer sidebar is shown (PanelRoot calls it on every Explorer change).</summary>
+    public void UpdateSidebar() => Mark(_sidebar, _docs.Explorer.Visible);
 
     private static void Mark(Gtk.Widget widget, bool on)
     {

@@ -1,7 +1,9 @@
-// The panel's content: the tab row, the toolbar and the content card. The card is an overlay over the WebView (which stays
+// The panel's content: the tab row, then the Explorer sidebar | divider | (the toolbar and the content card). The card is an overlay over the WebView (which stays
 // in place, so it keeps its frames and the page's `ready` still arrives): a native placeholder (its spinner fades in only
 // after 150 ms), the Settings page slot and the unavailable/missing message. A click switches the selection and shows the
 // placeholder in the same frame; the content shows once loaded. Mac: PanelRootView in App/Panel/PanelRootView.swift.
+using FlyPad.Core;
+using FlyPad.Core.Explorer;
 using FlyPad.Linux.Documents;
 using FlyPad.Linux.Editor;
 using FlyPad.Linux.Float;
@@ -12,11 +14,17 @@ namespace FlyPad.Linux.Panel;
 internal sealed class PanelRoot
 {
     private static readonly TimeSpan SpinnerDelay = TimeSpan.FromMilliseconds(150);
+    /// <summary>The sidebar divider's grab area, in px; part of the sidebar's width (the Explorer's width covers both).</summary>
+    private const int DividerWidth = 5;
 
     private readonly PanelWindow _panel;
     private readonly PanelController _controller;
     private readonly DocumentsController _docs;
     private readonly Gtk.Overlay _content = Gtk.Overlay.New();
+    private readonly Gtk.Box _body = Gtk.Box.New(Gtk.Orientation.Horizontal, 0);
+    private readonly Gtk.Box _divider = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
+    /// <summary>The sidebar divider is being dragged: the sidebar's width when it started.</summary>
+    private double? _dividerDragWidth;
     private readonly Gtk.Box _placeholder = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
     private readonly Gtk.Spinner _spinner = Gtk.Spinner.New();
     private readonly Gtk.Box _messageCard = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
@@ -40,10 +48,29 @@ internal sealed class PanelRoot
         docs.IsWindowActive = () => panel.IsActive;
         docs.AskSaveChanges = document => CloseConfirm.AskAsync(panel.Window, document, beginBusy);
         docs.PickSavePath = (document, kind) => SaveDialog.PickAsync(panel.Window, document, kind, beginBusy);
+        docs.ConfirmDelete = (path, isDirectory) => ConfirmDeleteAsync(panel.Window, path, isDirectory, beginBusy);
+        docs.PickFolder = () => PickFolderAsync(panel.Window, beginBusy);
 
         var menu = new TabMenu(docs, beginBusy);
         Tabs = new TabBar(panel.TabRow, docs, controller, settings, menu);
         Toolbar = new Toolbar(docs, menu, beginBusy, openSettings, quit);
+        Explorer = new ExplorerView(docs.Explorer, beginBusy);
+        Explorer.OpenFolderRequested += docs.ChooseFolder;
+        // The panel is the saved editor size plus the visible sidebar; Esc goes to the Explorer first while its rename or
+        // filter is open: its own handlers when it has the keyboard, else the panel's Esc asks it before hiding.
+        controller.SidebarWidth = () => docs.SidebarWidth;
+        controller.ExplorerHasEscape = () => Explorer.TakesEscape && Explorer.HasKeyboardFocus;
+        controller.ExplorerEscape = () => Explorer.TakesEscape && Explorer.HandleEscape();
+        // Passed-through Esc that no inner widget of the Explorer took (its header button had the keyboard): it still acts.
+        var explorerKeys = Gtk.EventControllerKey.New();
+        explorerKeys.OnKeyPressed += (_, args) =>
+        {
+            if (args.Keyval != 0xff1b) return false; // GDK_KEY_Escape
+            var handled = false;
+            Busy.Safe("explorer escape", () => handled = Explorer.TakesEscape && Explorer.HandleEscape());
+            return handled;
+        };
+        Explorer.Widget.AddController(explorerKeys);
         _ = new Shortcuts(panel, docs, controller);
         AttachDrops();
 
@@ -75,12 +102,18 @@ internal sealed class PanelRoot
         _content.AddOverlay(_messageCard);
         _content.AddOverlay(SettingsSlot);
 
-        var body = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
-        body.Append(Toolbar.Widget);
+        var main = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
+        main.SetHexpand(true);
+        main.Append(Toolbar.Widget);
         var rule = Gtk.Separator.New(Gtk.Orientation.Horizontal);
-        body.Append(rule);
-        body.Append(_content);
-        panel.SetBody(body);
+        main.Append(rule);
+        main.Append(_content);
+        _body.SetVexpand(true);
+        _body.Append(Explorer.Widget);
+        _body.Append(_divider);
+        _body.Append(main);
+        AttachDivider();
+        panel.SetBody(_body);
 
         host.ViewCreated += view => _content.SetChild(view);
         host.ViewReleasing += _ =>
@@ -91,7 +124,128 @@ internal sealed class PanelRoot
             _content.SetChild(null);
         };
         docs.Changed += Update;
+        docs.Explorer.Changed += () => Busy.Safe("sidebar render", RenderSidebar);
+        // Shown or hidden (toggle, Open Folder, Close Folder): the sidebar is laid out first, then the panel grows or
+        // shrinks around it, so the editor keeps its width. A divider drag never comes here.
+        docs.SidebarChanged += () => Busy.Safe("sidebar changed", () =>
+        {
+            RenderSidebar();
+            controller.SidebarChanged();
+        });
         Update();
+        RenderSidebar();
+    }
+
+    public TabBar Tabs { get; }
+
+    public Toolbar Toolbar { get; }
+
+    /// <summary>The Explorer sidebar, left of the toolbar and the editor.</summary>
+    public ExplorerView Explorer { get; }
+
+    /// <summary>The sidebar and its divider at the Explorer's width while it shows; neither while hidden.</summary>
+    private void RenderSidebar()
+    {
+        var explorer = _docs.Explorer;
+        Explorer.Widget.SetVisible(explorer.Visible);
+        _divider.SetVisible(explorer.Visible);
+        Explorer.Widget.SetSizeRequest(Math.Max(0, (int)Math.Round(explorer.Width) - DividerWidth), -1);
+        Toolbar.UpdateSidebar();
+    }
+
+    /// <summary>
+    /// The divider's grab area (the hairline and a few px each side) sets the sidebar's width live, trading width with the
+    /// editor (the panel frame is left alone); the editor keeps at least its minimum width. The drag is measured on the body,
+    /// which does not move under the pointer as the divider does.
+    /// </summary>
+    private void AttachDivider()
+    {
+        _divider.AddCssClass("fp-divider");
+        _divider.SetCursorFromName("col-resize");
+        _divider.SetSizeRequest(DividerWidth, -1);
+        var line = Gtk.Separator.New(Gtk.Orientation.Vertical);
+        line.SetHalign(Gtk.Align.Center);
+        line.SetVexpand(true);
+        _divider.Append(line);
+
+        var drag = Gtk.GestureDrag.New();
+        drag.SetButton(1);
+        drag.OnDragBegin += (gesture, args) => Busy.Safe("divider drag begin", () =>
+        {
+            if (!_docs.Explorer.Visible || !_divider.ComputeBounds(_body, out var bounds)
+                || args.StartX < bounds.GetX() || args.StartX > bounds.GetX() + bounds.GetWidth())
+            {
+                gesture.SetState(Gtk.EventSequenceState.Denied);
+                return;
+            }
+            gesture.SetState(Gtk.EventSequenceState.Claimed);
+            _dividerDragWidth = _docs.Explorer.Width;
+        });
+        drag.OnDragUpdate += (_, args) => Busy.Safe("divider drag", () =>
+        {
+            if (_dividerDragWidth is not { } start) return;
+            var max = Math.Max(ExplorerController.MinWidth,
+                Math.Min(ExplorerController.MaxWidth, _body.GetWidth() - EdgeSnap.MinPanelSize.Width));
+            _docs.Explorer.SetWidth(Math.Min(start + args.OffsetX, max));
+        });
+        drag.OnDragEnd += (_, _) => Busy.Safe("divider drag end", EndDividerDrag);
+        drag.OnCancel += (_, _) => Busy.Safe("divider drag cancel", EndDividerDrag);
+        _body.AddController(drag);
+    }
+
+    private void EndDividerDrag()
+    {
+        if (_dividerDragWidth is null) return;
+        _dividerDragWidth = null;
+        _docs.Explorer.EndResize();
+        _controller.SidebarResizeEnded();
+        Log.Event("sidebar resized", ("width", _docs.Explorer.Width));
+    }
+
+    /// <summary>Open Folder...: the GTK folder dialog (the portal's, under GNOME); the chosen folder, or null when cancelled.</summary>
+    private static async Task<string?> PickFolderAsync(Gtk.Window parent, Func<IDisposable> beginBusy)
+    {
+        using var busy = beginBusy();
+        var dialog = Gtk.FileDialog.New();
+        dialog.SetTitle("Open Folder");
+        try
+        {
+            var folder = await dialog.SelectFolderAsync(parent);
+            return folder?.GetPath() is { Length: > 0 } path ? path : null;
+        }
+        catch (Exception error)
+        {
+            // Cancelling raises "Dismissed by user".
+            Log.Event("open folder dialog closed", ("reason", error.GetType().Name));
+            return null;
+        }
+    }
+
+    /// <summary>The Explorer's "Delete?": true to move the entry to the trash.</summary>
+    private static async Task<bool> ConfirmDeleteAsync(Gtk.Widget parent, string path, bool isDirectory, Func<IDisposable> beginBusy)
+    {
+        using var busy = beginBusy();
+        try
+        {
+            var name = Path.GetFileName(path);
+            var dialog = Adw.AlertDialog.New(
+                isDirectory ? $"Are you sure you want to delete \"{name}\" and its contents?" : $"Are you sure you want to delete \"{name}\"?",
+                "You can restore it from the Trash.");
+            dialog.AddResponse("cancel", "Cancel");
+            dialog.AddResponse("delete", "Move to Trash");
+            dialog.SetResponseAppearance("delete", Adw.ResponseAppearance.Destructive);
+            dialog.SetDefaultResponse("delete");
+            dialog.SetCloseResponse("cancel");
+            var answered = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            dialog.OnResponse += (_, args) => answered.TrySetResult(args.Response);
+            dialog.Present(parent);
+            return await answered.Task == "delete";
+        }
+        catch (Exception error)
+        {
+            Log.Event("delete confirm failed", ("error", error.GetType().Name));
+            return false;
+        }
     }
 
     /// <summary>Files dropped on the tab row open at the drop index (a line shows where); on the editor area they open at the end.</summary>
@@ -119,10 +273,6 @@ internal sealed class PanelRoot
             },
             () => Tabs.SetDropIndicator(null));
     }
-
-    public TabBar Tabs { get; }
-
-    public Toolbar Toolbar { get; }
 
     /// <summary>The Settings page lives here; it shows while the Settings tab is active.</summary>
     public Gtk.Box SettingsSlot { get; }

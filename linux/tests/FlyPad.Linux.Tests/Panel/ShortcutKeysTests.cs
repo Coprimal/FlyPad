@@ -26,6 +26,25 @@ public class ShortcutKeysTests
     }
 
     [Fact]
+    public void CtrlShiftEAndCtrlShiftOAreTheExplorerShortcuts()
+    {
+        // E 26, O 32.
+        Assert.Equal("e", M('E', 26, ctrl: true, shift: true));
+        Assert.Equal("o", M('O', 32, ctrl: true, shift: true));
+        Assert.Null(M('e', 26, ctrl: true));
+        Assert.Null(M('o', 32, ctrl: true));
+        Assert.Null(M('E', 26, ctrl: true, shift: true, alt: true));
+    }
+
+    [Fact]
+    public void CtrlBStaysWithThePage()
+    {
+        // B 56: bold in the editor.
+        Assert.Null(M('b', 56, ctrl: true));
+        Assert.Null(M('B', 56, ctrl: true, shift: true));
+    }
+
+    [Fact]
     public void AltZ()
     {
         Assert.Equal("z", M('z', 52, alt: true));
