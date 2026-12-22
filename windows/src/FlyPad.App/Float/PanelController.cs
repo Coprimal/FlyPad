@@ -76,8 +76,6 @@ internal sealed class PanelController : IDisposable
         PInvoke.SetWindowSubclass(_hwnd, _subclassProc, SubclassId, 0);
         panel.HideRequested += Hide;
         panel.Activated += OnActivated;
-        panel.SidebarChanged += SidebarChanged;
-        panel.SidebarResizeEnded += SidebarResizeEnded;
         button.Clicked += Toggle;
         button.DragStarted += ButtonDragStarted;
         button.DragMoved += ButtonDragged;
@@ -158,15 +156,11 @@ internal sealed class PanelController : IDisposable
 
     // ---- Placement ----------------------------------------------------------------------------------------------
 
-    /// <summary>The visible sidebar's width in DIPs (0 while hidden): added to the saved editor size on every placement.</summary>
-    private double Sidebar => _panel.SidebarWidth;
-
-    /// <summary>The panel's frame at the button with the saved size (the default one when none is saved) plus the
-    /// visible sidebar.</summary>
+    /// <summary>The panel's frame at the button with the saved size (the default one when none is saved).</summary>
     private void PlaceAnchored()
     {
         ScreenSize size = _settings.Current.PanelSize ?? EdgeSnap.DefaultPanelSize;
-        SetFrame(EdgeSnap.PanelFrame(size, _button.Frame, _button.Edge, _button.Display.WorkArea, Sidebar), _button.Display);
+        SetFrame(EdgeSnap.PanelFrame(size, _button.Frame, _button.Edge, _button.Display.WorkArea), _button.Display);
     }
 
     /// <summary>Moves the panel so that its visible frame is <paramref name="frame"/> (DIPs of <paramref name="display"/>).</summary>
@@ -217,32 +211,8 @@ internal sealed class PanelController : IDisposable
     private void ResetSize()
     {
         _settings.Update(settings => settings with { PanelSize = null });
-        SetFrame(EdgeSnap.PanelFrame(EdgeSnap.DefaultPanelSize, _button.Frame, _button.Edge, _button.Display.WorkArea, Sidebar),
-            _button.Display);
+        SetFrame(EdgeSnap.PanelFrame(EdgeSnap.DefaultPanelSize, _button.Frame, _button.Edge, _button.Display.WorkArea), _button.Display);
         AppLog.Info($"panel size reset {Describe(VisibleFrame())}");
-    }
-
-    // ---- Sidebar ------------------------------------------------------------------------------------------------
-
-    /// <summary>The sidebar was shown or hidden: an open panel is placed again at the saved editor size plus the sidebar
-    /// (a hidden one is placed by the next <see cref="Show"/>). The saved size is left alone, so toggles never add up.</summary>
-    private void SidebarChanged()
-    {
-        if (!_panel.IsShown) return;
-        PlaceAnchored();
-        AppLog.Info($"panel sidebar {Describe(VisibleFrame())}");
-    }
-
-    /// <summary>The divider drag ended: the panel frame stays, the editor's part of it is saved as the panel width (the
-    /// Explorer saves the sidebar width), so the next open has the same total width. The saved height stays.</summary>
-    private void SidebarResizeEnded()
-    {
-        if (!_panel.IsShown) return;
-        DisplayInfo display = _button.Display;
-        double width = Math.Round(display.ToDips(VisibleFrame()).Width) - Sidebar;
-        ScreenSize saved = _settings.Current.PanelSize ?? EdgeSnap.DefaultPanelSize;
-        _settings.Update(settings => settings with { PanelSize = saved with { Width = width } });
-        AppLog.Info($"panel sidebar resized {Describe(VisibleFrame())}");
     }
 
     private static string Describe(RECT rect) =>
@@ -265,8 +235,7 @@ internal sealed class PanelController : IDisposable
         DisplayInfo display = _button.Display;
         ScreenRect button = _button.Frame;
         ScreenSize size = _settings.Current.PanelSize ?? EdgeSnap.DefaultPanelSize;
-        SetFrame(EdgeSnap.PanelFrame(size, button, EdgeSnap.EdgeForButton(button, display.WorkArea), display.WorkArea, Sidebar),
-            display);
+        SetFrame(EdgeSnap.PanelFrame(size, button, EdgeSnap.EdgeForButton(button, display.WorkArea), display.WorkArea), display);
     }
 
     /// <summary>The button was dropped: an open panel opens at it again.</summary>
@@ -334,8 +303,8 @@ internal sealed class PanelController : IDisposable
     }
 
     /// <summary>
-    /// The panel follows the cursor; the button goes along centred on its editor part (right of the sidebar, so the drop
-    /// re-places the same frame), on the panel's side that faces the nearer screen edge, or the other side when only that one has room (<see cref="EdgeSnap.EdgeForPanel"/>).
+    /// The panel follows the cursor; the button goes along centred on it, on the panel's side that faces the nearer
+    /// screen edge, or the other side when only that one has room (<see cref="EdgeSnap.EdgeForPanel"/>).
     /// </summary>
     private void MoveButtonAlong(RECT outer)
     {
@@ -346,21 +315,20 @@ internal sealed class PanelController : IDisposable
         double buttonY = edge == ButtonEdge.Top
             ? frame.Top - EdgeSnap.PanelGap - FloatingButtonWindow.Size
             : frame.Bottom + EdgeSnap.PanelGap;
-        _button.DragTo(EdgeSnap.EditorMidX(frame, Sidebar) - FloatingButtonWindow.Size / 2, buttonY, display);
+        _button.DragTo(frame.MidX - FloatingButtonWindow.Size / 2, buttonY, display);
     }
 
-    /// <summary>A live resize: the button-side edge stays anchored, the height is clamped and the width kept at least the
-    /// minimum plus the visible sidebar (EdgeSnap).</summary>
+    /// <summary>A live resize: the button-side edge stays anchored and the height is clamped (EdgeSnap).</summary>
     private unsafe void AnchorResize(RECT* outer)
     {
         DisplayInfo display = _button.Display;
         ScreenRect proposed = display.ToDips(Visible(*outer));
-        ScreenRect frame = EdgeSnap.LiveResizedPanelFrame(proposed, _button.Frame, _button.Edge, display.WorkArea, Sidebar);
+        ScreenRect frame = EdgeSnap.LiveResizedPanelFrame(proposed, _button.Frame, _button.Edge, display.WorkArea);
         *outer = Outer(display.ToPixels(frame));
     }
 
     /// <summary>After a move the button stays where it went, on the panel's side it took (both saved), and the panel
-    /// opens at it again; after a resize the size is saved without the sidebar (added again on every placement).</summary>
+    /// opens at it again; after a resize the size is saved.</summary>
     private void EndSizeMove()
     {
         if (_moved)
@@ -375,7 +343,7 @@ internal sealed class PanelController : IDisposable
         {
             DisplayInfo display = _button.Display;
             ScreenRect frame = display.ToDips(VisibleFrame());
-            var size = new ScreenSize(Math.Round(frame.Width) - Sidebar, Math.Round(frame.Height));
+            var size = new ScreenSize(Math.Round(frame.Width), Math.Round(frame.Height));
             _settings.Update(settings => settings with { PanelSize = size });
             AppLog.Info($"panel resized {Describe(VisibleFrame())}");
         }

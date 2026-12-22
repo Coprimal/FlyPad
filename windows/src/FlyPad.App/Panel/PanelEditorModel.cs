@@ -94,11 +94,8 @@ internal sealed class PanelEditorModel : IDisposable
 
     public EditorHost Host { get; }
 
-    /// <summary>The sidebar's visible width in DIPs: 0 while it is hidden.</summary>
-    public double SidebarWidth => Explorer.Visible ? Explorer.Width : 0;
-
-    /// <summary>The sidebar showed or hid (toggle, Open Folder, Close Folder): the panel is placed again. Never for a
-    /// divider drag.</summary>
+    /// <summary>The sidebar showed or hid (toggle, Open Folder, Close Folder): the window renders it again (the panel's
+    /// frame stays). Never for a divider drag.</summary>
     public event Action? SidebarChanged;
 
     /// <summary>Wrap for Source mode and code tabs: the "Wrap long lines" setting, which the toolbar toggle also writes.</summary>

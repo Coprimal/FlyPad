@@ -42,8 +42,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.delegate = self
         panel.onEscape = { [weak self] in self?.handleEscape() }
         editor.onEscape = { [weak self] in self?.handleEscape() }
-        editor.onSidebarChanged = { [weak self] in self?.sidebarChanged() }
-        editor.onSidebarResizeEnded = { [weak self] in self?.sidebarResizeEnded() }
         let resetSize: () -> Void = { [weak self] in self?.resetSize() }
         panel.setContent(PanelRootView(model: editor, updater: updater, onResetSize: resetSize,
                                        onMinimize: { [weak self] in self?.hide() }))
@@ -62,7 +60,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.liveResizeFrame = { [weak self] proposed in
             guard let self else { return proposed }
             return EdgeSnap.liveResizedPanelFrame(proposed, button: self.button.frame, edge: self.button.edge,
-                                                  in: self.button.visibleFrame, sidebar: self.editor.sidebarWidth)
+                                                  in: self.button.visibleFrame)
         }
     }
 
@@ -111,47 +109,14 @@ final class PanelController: NSObject, NSWindowDelegate {
         hide()
     }
 
-    /// The panel's frame at the button with the saved editor size (the default one when none is saved) plus the
-    /// visible sidebar. Also sets its largest size: the visible width, the room beyond the button; AppKit stops a
-    /// resize there. And its smallest: `minPanelSize` with the sidebar's width added.
+    /// The panel's frame at the button with the saved size (the default one when none is saved). Also sets its
+    /// largest size: the visible width, the room beyond the button; AppKit stops a resize there.
     private func anchoredFrame() -> CGRect {
         let visible = button.visibleFrame
-        let sidebar = editor.sidebarWidth
         panel.maxSize = EdgeSnap.panelFrame(size: visible.size, button: button.frame, edge: button.edge,
-                                            in: visible, sidebar: sidebar).size
-        updateMinSize()
+                                            in: visible).size
         return EdgeSnap.panelFrame(size: Preferences.panelSize ?? EdgeSnap.defaultPanelSize,
-                                   button: button.frame, edge: button.edge, in: visible, sidebar: sidebar)
-    }
-
-    /// AppKit stops a resize at `minPanelSize` with the visible sidebar's width added.
-    private func updateMinSize() {
-        panel.minSize = CGSize(width: EdgeSnap.minPanelSize.width + editor.sidebarWidth,
-                               height: EdgeSnap.minPanelSize.height)
-    }
-
-    // MARK: Sidebar
-
-    /// The sidebar was shown or hidden: an open panel is placed again at the saved editor size plus the sidebar, in
-    /// one animation (a hidden one is placed by the next `show()`). The saved size is left alone, so toggles never
-    /// add up.
-    private func sidebarChanged() {
-        guard panel.isVisible else { return }
-        let frame = anchoredFrame()
-        NSAnimationContext.runAnimationGroup { _ in
-            panel.animator().setFrame(frame, display: true)
-        }
-        Log.panel.notice("panel sidebar frame=\(NSStringFromRect(frame), privacy: .public)")
-    }
-
-    /// The divider drag ended: the panel frame stays, the editor's part of it is saved as the panel size (the
-    /// Explorer saves the sidebar width), so the next open has the same total width. The saved height stays.
-    private func sidebarResizeEnded() {
-        updateMinSize()
-        var size = Preferences.panelSize ?? EdgeSnap.defaultPanelSize
-        size.width = panel.frame.width - editor.sidebarWidth
-        Preferences.panelSize = size
-        Log.panel.notice("panel sidebar resized frame=\(NSStringFromRect(self.panel.frame), privacy: .public)")
+                                   button: button.frame, edge: button.edge, in: visible)
     }
 
     // MARK: Moving by the tab row
@@ -174,8 +139,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let buttonY = edge == .top
             ? frame.maxY + EdgeSnap.panelGap
             : frame.minY - EdgeSnap.panelGap - FloatingButton.size.height
-        button.drag(to: CGPoint(x: EdgeSnap.editorMidX(frame, sidebar: editor.sidebarWidth)
-                                    - FloatingButton.size.width / 2, y: buttonY))
+        button.drag(to: CGPoint(x: frame.midX - FloatingButton.size.width / 2, y: buttonY))
     }
 
     /// The visible frame of the screen under the cursor (the button's while the cursor is off every screen).
@@ -210,8 +174,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let visible = screenUnderCursor
         let frame = EdgeSnap.panelFrame(size: Preferences.panelSize ?? EdgeSnap.defaultPanelSize,
                                         button: button.frame,
-                                        edge: EdgeSnap.edge(forButton: button.frame, in: visible), in: visible,
-                                        sidebar: editor.sidebarWidth)
+                                        edge: EdgeSnap.edge(forButton: button.frame, in: visible), in: visible)
         panel.setFrame(frame, display: true)
     }
 
@@ -229,7 +192,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func resetSize() {
         Preferences.panelSize = nil
         let frame = EdgeSnap.panelFrame(size: EdgeSnap.defaultPanelSize, button: button.frame, edge: button.edge,
-                                        in: button.visibleFrame, sidebar: editor.sidebarWidth)
+                                        in: button.visibleFrame)
         panel.setFrame(frame, display: true)
         Log.panel.notice("panel size reset frame=\(NSStringFromRect(frame), privacy: .public)")
     }
@@ -244,8 +207,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
-        // The editor's part: the sidebar is added on every placement.
-        Preferences.panelSize = CGSize(width: panel.frame.width - editor.sidebarWidth, height: panel.frame.height)
+        Preferences.panelSize = panel.frame.size
         Log.panel.notice("panel resized frame=\(NSStringFromRect(self.panel.frame), privacy: .public)")
     }
 

@@ -157,17 +157,6 @@ public sealed partial class PanelWindow : Window
     /// <summary>A dialog is up (save, Open Folder, "Save changes?", "Delete?"): a click outside the panel does not close it.</summary>
     internal bool IsDialogOpen => _model.IsSaveDialogOpen || _model.IsFolderDialogOpen || _closeDialogOpen || _deleteDialogOpen;
 
-    /// <summary>The Explorer sidebar showed or hid (toggle, Open Folder, Close Folder): PanelController places the panel
-    /// again for <see cref="SidebarWidth"/>. Never for a divider drag. The window's own layout already follows.</summary>
-    internal event Action? SidebarChanged;
-
-    /// <summary>The sidebar's visible width in DIPs (0 while hidden), beside the editor's.</summary>
-    internal double SidebarWidth => _model.SidebarWidth;
-
-    /// <summary>A sidebar divider drag ended (the new width is in <see cref="SidebarWidth"/>, the panel frame unchanged):
-    /// PanelController saves the sizes. The window saves nothing itself.</summary>
-    internal event Action? SidebarResizeEnded;
-
     /// <summary>Shows the panel and gives the editor the keyboard once it is ready. Starts the editor at the first show.</summary>
     internal void Show()
     {
@@ -331,7 +320,8 @@ public sealed partial class PanelWindow : Window
         RenderEditorArea();
     }
 
-    /// <summary>The sidebar and its divider at the Explorer's width while it shows; nothing (0 wide) while hidden.</summary>
+    /// <summary>The sidebar and its divider while it shows, at the Explorer's width clamped to the body so the editor keeps
+    /// its minimum (<see cref="EdgeSnap.SidebarWidth"/>; the Explorer's width is left alone); nothing (0 wide) while hidden.</summary>
     private void RenderSidebar()
     {
         ExplorerController explorer = _model.Explorer;
@@ -339,7 +329,7 @@ public sealed partial class PanelWindow : Window
         ExplorerPane.Visibility = visibility;
         SidebarDivider.Visibility = visibility;
         SidebarGrip.Visibility = visibility;
-        SidebarColumn.Width = new GridLength(explorer.Visible ? explorer.Width : 0);
+        SidebarColumn.Width = new GridLength(explorer.Visible ? ShownSidebar : 0);
         DividerColumn.Width = new GridLength(explorer.Visible ? 1 : 0);
         SidebarButton.IsChecked = explorer.Visible;
     }
@@ -454,26 +444,23 @@ public sealed partial class PanelWindow : Window
         ExplorerPane.OpenFolderRequested += _model.ChooseFolder;
         ExplorerPane.FilesDropped += paths => _model.Open(paths);
         _model.Explorer.Changed += RenderSidebar;
-        _model.SidebarChanged += () =>
-        {
-            RenderSidebar();
-            SidebarChanged?.Invoke();
-        };
+        _model.SidebarChanged += RenderSidebar;
 
         SidebarGrip = new DividerGrip { Width = 7, Margin = new Thickness(-3, 0, -3, 0), Visibility = Visibility.Collapsed };
         Grid.SetColumn(SidebarGrip, 1);
         BodyArea.Children.Add(SidebarGrip);
+        // The panel's frame never follows the sidebar: a resized panel clamps the sidebar again.
+        BodyArea.SizeChanged += (_, _) => RenderSidebar();
         SidebarGrip.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(SidebarGrip).Properties.IsLeftButtonPressed || !SidebarGrip.CapturePointer(e.Pointer)) return;
-            _dividerDrag = (_model.Explorer.Width, e.GetCurrentPoint(BodyArea).Position.X);
+            _dividerDrag = (ShownSidebar, e.GetCurrentPoint(BodyArea).Position.X);
             e.Handled = true;
         };
         SidebarGrip.PointerMoved += (_, e) =>
         {
             if (_dividerDrag is not { } drag) return;
-            double max = Math.Max(ExplorerController.MinWidth,
-                Math.Min(ExplorerController.MaxWidth, BodyArea.ActualWidth - 1 - EdgeSnap.MinPanelSize.Width));
+            double max = EdgeSnap.SidebarWidth(ExplorerController.MaxWidth, BodyArea.ActualWidth);
             _model.Explorer.SetWidth(Math.Min(drag.Width + e.GetCurrentPoint(BodyArea).Position.X - drag.X, max));
             RenderSidebar();
             e.Handled = true;
@@ -489,13 +476,15 @@ public sealed partial class PanelWindow : Window
     /// <summary>The divider's grab area (made by the code: its resize pointer needs a subclass).</summary>
     private DividerGrip SidebarGrip { get; set; } = null!;
 
+    /// <summary>The sidebar's laid-out width while it shows: the Explorer's width, clamped to the body.</summary>
+    private double ShownSidebar => EdgeSnap.SidebarWidth(_model.Explorer.Width, BodyArea.ActualWidth);
+
     private void EndDividerDrag()
     {
         if (_dividerDrag is null) return;
         _dividerDrag = null;
         _model.Explorer.EndResize();
         AppLog.Info($"sidebar resized width={_model.Explorer.Width}");
-        SidebarResizeEnded?.Invoke();
     }
 
     // ---- Tabs ---------------------------------------------------------------------------------------------------

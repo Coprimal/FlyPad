@@ -88,43 +88,22 @@ private let buttonSize = CGSize(width: 40, height: 40)
         #expect(corner == CGRect(x: 116, y: 114, width: 968, height: 500))
     }
 
-    @Test func aSidebarGoesLeftOfAnEditorPartThatKeepsItsFrame() {
-        let button = CGRect(x: 580, y: 66, width: 40, height: 40)
-        let size = CGSize(width: 520, height: 420)
-        let plain = EdgeSnap.panelFrame(size: size, button: button, edge: .bottom, in: visible)
-        let panel = EdgeSnap.panelFrame(size: size, button: button, edge: .bottom, in: visible, sidebar: 200)
-        #expect(plain == CGRect(x: 340, y: 114, width: 520, height: 420))
-        #expect(panel == CGRect(x: 140, y: 114, width: 720, height: 420))
-        // The editor part is the sidebar-less frame; the sidebar is the 200 pt left of it.
-        #expect(panel.maxX == plain.maxX && panel.minX == plain.minX - 200)
-    }
-
-    @Test func nearTheLeftEdgeASidebarPanelStaysInsideAndGrowsRight() {
-        let button = EdgeSnap.buttonFrame(for: ButtonPlacement(xFraction: 0, yFraction: 0, edge: .bottom),
-                                          buttonSize: buttonSize, in: visible)
-        let panel = EdgeSnap.panelFrame(size: CGSize(width: 520, height: 420), button: button, edge: .bottom,
-                                        in: visible, sidebar: 200)
-        // Kept 16 pt from the left edge (100), the editor part (316...836) pushed right of the button.
-        #expect(panel == CGRect(x: 116, y: 114, width: 720, height: 420))
-    }
-
-    @Test func theMinimumWidthIncludesTheSidebar() {
-        let button = EdgeSnap.buttonFrame(for: .defaultPlacement, buttonSize: buttonSize, in: visible)
-        let small = EdgeSnap.panelFrame(size: CGSize(width: 100, height: 100), button: button, edge: .bottom,
-                                        in: visible, sidebar: 200)
-        #expect(small.width == 560)
-
-        // A live resize cut to 184 pt by the right edge is shifted back in at 360 + 200.
-        let cut = EdgeSnap.liveResizedPanelFrame(CGRect(x: 900, y: 114, width: 400, height: 420), button: button,
-                                                 edge: .bottom, in: visible, sidebar: 200)
-        #expect(cut == CGRect(x: 524, y: 114, width: 560, height: 420))
-    }
-
-    @Test func aButtonAtTheEditorMidXReopensTheSameSidebarFrame() {
-        let moved = CGRect(x: 300, y: 114, width: 720, height: 420)
-        let midX = EdgeSnap.editorMidX(moved, sidebar: 200)
-        let button = CGRect(x: midX - 20, y: 66, width: 40, height: 40)
-        #expect(EdgeSnap.panelFrame(size: CGSize(width: 520, height: 420), button: button, edge: .bottom,
-                                    in: visible, sidebar: 200) == moved)
+    @Test func theSidebarAlwaysFitsAndTheEditorKeepsItsMinimumWidth() {
+        // Wide panel: the wanted width, kept in 160...400.
+        #expect(EdgeSnap.sidebarWidth(250, panelWidth: 1000) == 250)
+        #expect(EdgeSnap.sidebarWidth(600, panelWidth: 1000) == 400)
+        #expect(EdgeSnap.sidebarWidth(50, panelWidth: 1000) == 160)
+        // Default width: at most what leaves the editor 240 pt. Minimum width: 160, the editor gives way.
+        #expect(EdgeSnap.sidebarWidth(400, panelWidth: EdgeSnap.defaultPanelSize.width) == 280)
+        #expect(EdgeSnap.sidebarWidth(200, panelWidth: EdgeSnap.defaultPanelSize.width) == 200)
+        #expect(EdgeSnap.sidebarWidth(200, panelWidth: EdgeSnap.minPanelSize.width) == 160)
+        #expect(EdgeSnap.sidebarWidth(100, panelWidth: EdgeSnap.minPanelSize.width) == 160)
+        for wanted in stride(from: CGFloat(0), through: 600, by: 20) {
+            for width in [EdgeSnap.minPanelSize.width, 380, 400, EdgeSnap.defaultPanelSize.width, 1000] {
+                let sidebar = EdgeSnap.sidebarWidth(wanted, panelWidth: width)
+                #expect(sidebar >= 160)
+                #expect(width - sidebar >= min(EdgeSnap.minEditorWidth, width - 160))
+            }
+        }
     }
 }

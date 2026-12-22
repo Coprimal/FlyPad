@@ -98,35 +98,26 @@ public class EdgeSnapTests
     }
 
     [Fact]
-    public void ASidebarPanelKeepsTheEditorFrameGrowsRightNearTheLeftEdgeAndHasAWiderMinimum()
+    public void TheSidebarAlwaysFitsAndTheEditorKeeps240()
     {
-        var button = YUp(580, 66, 40, 40);
-        var size = new ScreenSize(520, 420);
-        var plain = EdgeSnap.PanelFrame(size, button, ButtonEdge.Bottom, Visible);
-        var panel = EdgeSnap.PanelFrame(size, button, ButtonEdge.Bottom, Visible, sidebar: 200);
-        Assert.Equal(YUp(340, 114, 520, 420), plain);
-        Assert.Equal(YUp(140, 114, 720, 420), panel);
-        // The editor part is the sidebar-less frame; the sidebar is the 200 left of it.
-        Assert.Equal(plain.Right, panel.Right);
-        Assert.Equal(plain.Left - 200, panel.Left);
-
-        // Near the left edge: kept 16 from it (100), the editor part (316...836) pushed right of the button.
-        var left = EdgeSnap.ButtonFrame(new ButtonPlacement(0, 0, ButtonEdge.Bottom), ButtonSize, Visible);
-        Assert.Equal(YUp(116, 114, 720, 420), EdgeSnap.PanelFrame(size, left, ButtonEdge.Bottom, Visible, sidebar: 200));
-
-        // The minimum width is 360 + 200, on open and in a live resize cut to 184 by the right edge.
-        var right = EdgeSnap.ButtonFrame(ButtonPlacement.Default, ButtonSize, Visible);
-        Assert.Equal(560, EdgeSnap.PanelFrame(new ScreenSize(100, 100), right, ButtonEdge.Bottom, Visible, sidebar: 200).Width);
-        var cut = EdgeSnap.LiveResizedPanelFrame(YUp(900, 114, 400, 420), right, ButtonEdge.Bottom, Visible, sidebar: 200);
-        Assert.Equal(YUp(524, 114, 560, 420), cut);
-    }
-
-    [Fact]
-    public void AButtonAtTheEditorMidXReopensTheSameSidebarFrame()
-    {
-        var moved = YUp(300, 114, 720, 420);
-        var midX = EdgeSnap.EditorMidX(moved, 200);
-        var button = YUp(midX - 20, 66, 40, 40);
-        Assert.Equal(moved, EdgeSnap.PanelFrame(new ScreenSize(520, 420), button, ButtonEdge.Bottom, Visible, sidebar: 200));
+        // Wide: the wanted width, kept within 160...400.
+        Assert.Equal(240, EdgeSnap.SidebarWidth(240, 1000));
+        Assert.Equal(400, EdgeSnap.SidebarWidth(600, 1000));
+        Assert.Equal(160, EdgeSnap.SidebarWidth(100, 1000));
+        // The default 520: at most 280, so the editor keeps 240.
+        Assert.Equal(240, EdgeSnap.SidebarWidth(240, 520));
+        Assert.Equal(280, EdgeSnap.SidebarWidth(400, 520));
+        // The minimum 360: 160 whatever is wanted, the editor gives way.
+        Assert.Equal(160, EdgeSnap.SidebarWidth(240, 360));
+        Assert.Equal(160, EdgeSnap.SidebarWidth(100, 360));
+        for (double wanted = 0; wanted <= 600; wanted += 20)
+        {
+            foreach (double width in new double[] { 360, 380, 400, 520, 1000 })
+            {
+                double sidebar = EdgeSnap.SidebarWidth(wanted, width);
+                Assert.True(sidebar >= 160);
+                Assert.True(width - sidebar >= Math.Min(EdgeSnap.MinEditorWidth, width - 160));
+            }
+        }
     }
 }

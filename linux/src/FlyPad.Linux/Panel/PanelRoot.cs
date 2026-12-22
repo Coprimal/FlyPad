@@ -56,9 +56,8 @@ internal sealed class PanelRoot
         Toolbar = new Toolbar(docs, menu, beginBusy, openSettings, quit);
         Explorer = new ExplorerView(docs.Explorer, beginBusy);
         Explorer.OpenFolderRequested += docs.ChooseFolder;
-        // The panel is the saved editor size plus the visible sidebar; Esc goes to the Explorer first while its rename or
-        // filter is open: its own handlers when it has the keyboard, else the panel's Esc asks it before hiding.
-        controller.SidebarWidth = () => docs.SidebarWidth;
+        // Esc goes to the Explorer first while its rename or filter is open: its own handlers when it has the keyboard, else
+        // the panel's Esc asks it before hiding.
         controller.ExplorerHasEscape = () => Explorer.TakesEscape && Explorer.HasKeyboardFocus;
         controller.ExplorerEscape = () => Explorer.TakesEscape && Explorer.HandleEscape();
         // Passed-through Esc that no inner widget of the Explorer took (its header button had the keyboard): it still acts.
@@ -104,7 +103,13 @@ internal sealed class PanelRoot
 
         var main = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
         main.SetHexpand(true);
-        main.Append(Toolbar.Widget);
+        // The toolbar in a 0-minimum, bar-less scroller: too narrow for its buttons (the Update button shown), it is cut on
+        // the right instead of making GTK grow the window.
+        var toolbarScroller = Gtk.ScrolledWindow.New();
+        toolbarScroller.SetPolicy(Gtk.PolicyType.External, Gtk.PolicyType.Never);
+        toolbarScroller.SetPropagateNaturalWidth(true);
+        toolbarScroller.SetChild(Toolbar.Widget);
+        main.Append(toolbarScroller);
         var rule = Gtk.Separator.New(Gtk.Orientation.Horizontal);
         main.Append(rule);
         main.Append(_content);
@@ -125,13 +130,10 @@ internal sealed class PanelRoot
         };
         docs.Changed += Update;
         docs.Explorer.Changed += () => Busy.Safe("sidebar render", RenderSidebar);
-        // Shown or hidden (toggle, Open Folder, Close Folder): the sidebar is laid out first, then the panel grows or
-        // shrinks around it, so the editor keeps its width. A divider drag never comes here.
-        docs.SidebarChanged += () => Busy.Safe("sidebar changed", () =>
-        {
-            RenderSidebar();
-            controller.SidebarChanged();
-        });
+        // Shown or hidden (toggle, Open Folder, Close Folder): the sidebar takes its width from the editor, the panel's frame
+        // stays. A new panel width clamps the sidebar again, before the window takes it.
+        docs.SidebarChanged += () => Busy.Safe("sidebar changed", RenderSidebar);
+        panel.WidthChanging += () => Busy.Safe("sidebar clamp", RenderSidebar);
         Update();
         RenderSidebar();
     }
@@ -143,15 +145,20 @@ internal sealed class PanelRoot
     /// <summary>The Explorer sidebar, left of the toolbar and the editor.</summary>
     public ExplorerView Explorer { get; }
 
-    /// <summary>The sidebar and its divider at the Explorer's width while it shows; neither while hidden.</summary>
+    /// <summary>The sidebar and its divider while it shows, at the Explorer's width clamped to the panel's so the editor keeps
+    /// its minimum (the Explorer's width is left alone); neither while hidden. The panel window's width, not the body's
+    /// allocation, so the request never feeds back into the window's size.</summary>
     private void RenderSidebar()
     {
         var explorer = _docs.Explorer;
         Explorer.Widget.SetVisible(explorer.Visible);
         _divider.SetVisible(explorer.Visible);
-        Explorer.Widget.SetSizeRequest(Math.Max(0, (int)Math.Round(explorer.Width) - DividerWidth), -1);
+        Explorer.Widget.SetSizeRequest(Math.Max(0, (int)Math.Round(ShownWidth()) - DividerWidth), -1);
         Toolbar.UpdateSidebar();
     }
+
+    /// <summary>The sidebar's laid-out width (its divider included) while it shows.</summary>
+    private double ShownWidth() => EdgeSnap.SidebarWidth(_docs.Explorer.Width, _panel.Width);
 
     /// <summary>
     /// The divider's grab area (the hairline and a few px each side) sets the sidebar's width live, trading width with the
@@ -179,13 +186,12 @@ internal sealed class PanelRoot
                 return;
             }
             gesture.SetState(Gtk.EventSequenceState.Claimed);
-            _dividerDragWidth = _docs.Explorer.Width;
+            _dividerDragWidth = ShownWidth();
         });
         drag.OnDragUpdate += (_, args) => Busy.Safe("divider drag", () =>
         {
             if (_dividerDragWidth is not { } start) return;
-            var max = Math.Max(ExplorerController.MinWidth,
-                Math.Min(ExplorerController.MaxWidth, _body.GetWidth() - EdgeSnap.MinPanelSize.Width));
+            var max = EdgeSnap.SidebarWidth(ExplorerController.MaxWidth, _panel.Width);
             _docs.Explorer.SetWidth(Math.Min(start + args.OffsetX, max));
         });
         drag.OnDragEnd += (_, _) => Busy.Safe("divider drag end", EndDividerDrag);
@@ -198,7 +204,6 @@ internal sealed class PanelRoot
         if (_dividerDragWidth is null) return;
         _dividerDragWidth = null;
         _docs.Explorer.EndResize();
-        _controller.SidebarResizeEnded();
         Log.Event("sidebar resized", ("width", _docs.Explorer.Width));
     }
 

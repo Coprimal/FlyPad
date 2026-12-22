@@ -84,11 +84,8 @@ internal sealed class DocumentsController
     /// <summary>The Explorer sidebar: its tree, and its visibility and width.</summary>
     public ExplorerController Explorer { get; }
 
-    /// <summary>The sidebar's visible width in px: 0 while it is hidden.</summary>
-    public double SidebarWidth => Explorer.Visible ? Explorer.Width : 0;
-
-    /// <summary>The sidebar showed or hid (toggle, Open Folder, Close Folder): the panel is placed again. Never for a
-    /// divider drag.</summary>
+    /// <summary>The sidebar showed or hid (toggle, Open Folder, Close Folder): the panel renders it again (its frame stays).
+    /// Never for a divider drag.</summary>
     public event Action? SidebarChanged;
 
     /// <summary>The folder dialog: the folder chosen, or null when cancelled.</summary>

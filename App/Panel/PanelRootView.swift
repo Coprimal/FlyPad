@@ -48,10 +48,6 @@ final class PanelEditorModel {
 
     @ObservationIgnored let host = EditorHost()
     @ObservationIgnored var onEscape: (() -> Void)?
-    /// The Explorer sidebar was shown or hidden (toggle, Open/Close Folder): the panel is placed again.
-    @ObservationIgnored var onSidebarChanged: (() -> Void)?
-    /// The sidebar divider drag ended: the sizes are saved (the panel frame is unchanged).
-    @ObservationIgnored var onSidebarResizeEnded: (() -> Void)?
     /// The Explorer tree has the keyboard (`ExplorerView`): ⌘C, ⌘X, ⌘V and ⌘⌫ act on the tree.
     @ObservationIgnored var explorerHasFocus = false
     /// The tab a show or a switch waits for.
@@ -66,9 +62,6 @@ final class PanelEditorModel {
     @ObservationIgnored private var tail: Task<Void, Never>?
     /// The tab shortcuts while the panel is shown.
     @ObservationIgnored private var keyMonitor: Any?
-
-    /// The Explorer sidebar's visible width: 0 while hidden.
-    var sidebarWidth: CGFloat { explorer.visible ? explorer.width : 0 }
 
     /// The Settings tab is active: the web view stays in the hierarchy, hidden, and Settings shows in its place.
     var isSettingsActive: Bool { store.activeDocument?.kind == .settings }
@@ -1082,7 +1075,8 @@ struct PanelRootView: View {
     let updater: Updater
     let onResetSize: () -> Void
     let onMinimize: () -> Void
-    /// The width under the tab row (sidebar, divider and editor): the divider drag leaves the editor its minimum.
+    /// The width under the tab row (sidebar, divider and editor), read on the hairline above them, which always takes the
+    /// panel's width (never on their row, which would feed back): the divider drag leaves the editor its minimum.
     @State private var contentWidth: CGFloat = 0
 
     var body: some View {
@@ -1095,25 +1089,34 @@ struct PanelRootView: View {
             Rectangle()
                 .fill(Palette.surfaceBorder)
                 .frame(height: 1)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
             HStack(spacing: 0) {
                 if model.explorer.visible {
                     ExplorerView(model: model)
-                        .frame(width: model.explorer.width)
-                    SidebarDivider(explorer: model.explorer, maxWidth: sidebarMaxWidth)
+                        .frame(width: sidebarWidth)
+                    SidebarDivider(explorer: model.explorer, width: sidebarWidth, maxWidth: sidebarMaxWidth)
                         // Its grab area overlaps the sidebar's edge.
                         .zIndex(1)
                 }
                 editorColumn
+                    // Never wider than what the sidebar leaves it: what doesn't fit is cut on the right.
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .clipped()
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
         }
         // Up to the panel's top edge: the hidden title bar would leave an empty band over the tabs.
         .ignoresSafeArea(.container, edges: .top)
     }
 
-    /// The divider drag's limit: `ExplorerModel.maxWidth`, and the editor keeps `EdgeSnap.minPanelSize.width`.
+    /// The sidebar's laid-out width: the saved one, taken from the editor, which keeps `EdgeSnap.minEditorWidth` when
+    /// there is room (the panel's frame never changes for the sidebar; it never goes below 160).
+    private var sidebarWidth: CGFloat {
+        EdgeSnap.sidebarWidth(model.explorer.width, panelWidth: contentWidth)
+    }
+
+    /// The divider drag's limit: `ExplorerModel.maxWidth`, and the editor keeps `EdgeSnap.minEditorWidth` when there is room.
     private var sidebarMaxWidth: CGFloat {
-        max(ExplorerModel.minWidth, min(ExplorerModel.maxWidth, contentWidth - 1 - EdgeSnap.minPanelSize.width))
+        EdgeSnap.sidebarWidth(ExplorerModel.maxWidth, panelWidth: contentWidth)
     }
 
     /// The toolbar, a hairline and the editor, right of the sidebar.
@@ -1124,6 +1127,8 @@ struct PanelRootView: View {
                 .padding(.leading, Self.tabRowInsets.leading)
                 .padding(.trailing, 6)
                 .padding(.vertical, 4)
+                // Too narrow for its buttons: cut on the right, the sidebar toggle stays.
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .background(Palette.toolbarFill)
             Rectangle()
                 .fill(Palette.surfaceBorder)
@@ -1223,6 +1228,8 @@ struct PanelRootView: View {
 /// frame is left alone. The end of the drag saves it (`ExplorerModel.endResize`).
 private struct SidebarDivider: View {
     let explorer: ExplorerModel
+    /// The sidebar's laid-out width (narrower than the saved one in a narrow panel): where a drag starts.
+    let width: CGFloat
     let maxWidth: CGFloat
     /// The sidebar's width when the drag started.
     @State private var startWidth: CGFloat?
@@ -1239,7 +1246,7 @@ private struct SidebarDivider: View {
                     .gesture(
                         DragGesture(minimumDistance: 1, coordinateSpace: .global)
                             .onChanged { value in
-                                let start = startWidth ?? explorer.width
+                                let start = startWidth ?? width
                                 startWidth = start
                                 explorer.setWidth(min(start + value.translation.width, maxWidth))
                             }

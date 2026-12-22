@@ -175,7 +175,7 @@ final class DebugHooks: NSObject {
                     Log.panel.notice("debug error sidebar value=\(argument, privacy: .public)")
                     break
                 }
-                // Through the model's own toggle, so `onSidebarChanged` fires and the panel re-places.
+                // Through the model's own toggle, so the sidebar's visibility is saved.
                 if argument == "toggle" || explorer.visible != (argument == "on") { explorer.toggleSidebar() }
             case "treeClick", "treeDoubleClick":
                 guard let explorer = panel?.editor.explorer, let row = await treeRow(argument, in: explorer) else {

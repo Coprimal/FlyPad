@@ -123,7 +123,6 @@ final class ExplorerModel {
     func endResize() {
         Log.panel.notice("explorer width=\(Double(self.width), privacy: .public)")
         persist()
-        editor?.onSidebarResizeEnded?()
     }
 
     // MARK: Tree
@@ -473,7 +472,6 @@ final class ExplorerModel {
         visible = value
         Log.panel.notice("explorer sidebar \(value ? "shown" : "hidden", privacy: .public)")
         persist()
-        editor?.onSidebarChanged?()
     }
 
     /// Opens `folder` as the root with `expanded` (absolute) folders expanded: the root and those folders are
