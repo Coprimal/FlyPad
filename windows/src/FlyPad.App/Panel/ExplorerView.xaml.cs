@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.Storage;
@@ -64,6 +65,12 @@ public sealed partial class ExplorerView : UserControl
         List.LostFocus += OnLostFocus;
         // A scroll target set while the sidebar was hidden is scrolled to once it shows.
         List.Loaded += (_, _) => Sync();
+        // The PNG fallback is decoded for the window's scale; a fallback or a new scale gives the rows new images.
+        Loaded += (_, _) => TrackScale();
+        FileIconImages.Changed += () =>
+        {
+            foreach (ExplorerRowItem item in _items) item.RefreshIcon();
+        };
         SetUpHeader();
         OpenFolderButton.Click += (_, _) => OpenFolderRequested?.Invoke();
         ClearFilterButton.Click += (_, _) =>
@@ -115,6 +122,17 @@ public sealed partial class ExplorerView : UserControl
         }
         return controller.HandleEscape();
     }
+
+    /// <summary>The icons' scale follows this view's window (its monitor's DPI).</summary>
+    private void TrackScale()
+    {
+        if (XamlRoot is not { } root) return;
+        FileIconImages.SetScale(root.RasterizationScale);
+        root.Changed -= OnXamlRootChanged;
+        root.Changed += OnXamlRootChanged;
+    }
+
+    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => FileIconImages.SetScale(sender.RasterizationScale);
 
     // Header
 
@@ -757,8 +775,6 @@ public sealed partial class ExplorerRowItem : INotifyPropertyChanged
 {
     private const string ChevronRight = "\uE76C";
     private const string ChevronDown = "\uE70D";
-    private const string FolderGlyph = "\uE8B7";
-    private const string FileGlyph = "\uE8A5";
     /// <summary>The indent of one tree level, in DIPs.</summary>
     private const double LevelIndent = 12;
 
@@ -788,7 +804,8 @@ public sealed partial class ExplorerRowItem : INotifyPropertyChanged
     /// <summary>Files keep the chevron's column empty, so names line up.</summary>
     public Visibility ChevronVisibility => Row.IsDirectory && !IsCreate ? Visibility.Visible : Visibility.Collapsed;
 
-    public string IconGlyph => Row.IsDirectory ? FolderGlyph : FileGlyph;
+    /// <summary>The entry's colored icon (an open folder's when expanded); the new name's row shows a plain file or folder.</summary>
+    public ImageSource Icon => FileIconImages.Image(Name, Row.IsDirectory, Row.Expanded);
 
     public bool IsEditing { get; private set; }
 
@@ -817,12 +834,13 @@ public sealed partial class ExplorerRowItem : INotifyPropertyChanged
         if (!string.Equals(old.Name, row.Name, StringComparison.Ordinal)) Raise(nameof(Name));
         if (old.Depth != row.Depth) Raise(nameof(Indent));
         if (old.Expanded != row.Expanded) Raise(nameof(ChevronGlyph));
-        if (old.IsDirectory != row.IsDirectory)
-        {
-            Raise(nameof(ChevronVisibility));
-            Raise(nameof(IconGlyph));
-        }
+        if (old.IsDirectory != row.IsDirectory) Raise(nameof(ChevronVisibility));
+        if (!string.Equals(old.Name, row.Name, StringComparison.Ordinal) || old.IsDirectory != row.IsDirectory
+            || old.Expanded != row.Expanded) Raise(nameof(Icon));
     }
+
+    /// <summary>The shared images changed (an SVG fell back to its PNG, or the scale changed).</summary>
+    internal void RefreshIcon() => Raise(nameof(Icon));
 
     internal void SetField(bool isEditing, string? error)
     {
@@ -858,4 +876,100 @@ public sealed partial class ExplorerRowItem : INotifyPropertyChanged
     }
 
     private void Raise(string property) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+}
+
+/// <summary>
+/// The colored file-type icons (assets/file-icons, copied to Assets\file-icons next to FlyPad.exe): the lookup from
+/// map.json (<see cref="FileIcons"/>) and one shared image per icon name, never one per row. Each icon is its SVG
+/// (<see cref="SvgImageSource"/>); an SVG that fails to open falls back silently to its 32 px PNG decoded at 16 DIPs for
+/// the window's scale. The environment variable <c>FLYPAD_FILE_ICONS=png</c> uses the PNGs from the start. The log says
+/// which source each run uses ("file icons source=…") and every fallback. UI thread only.
+/// </summary>
+internal static class FileIconImages
+{
+    /// <summary>"png": every icon is its PNG (the SvgImageSource fallback, chosen up front); anything else: SVG first.</summary>
+    private const string SourceVariable = "FLYPAD_FILE_ICONS";
+    /// <summary>The icon size, in DIPs.</summary>
+    private const int Size = 16;
+
+    private static readonly string Folder = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "file-icons");
+    private static readonly Dictionary<string, ImageSource> Images = new(StringComparer.Ordinal);
+    /// <summary>The icons whose SVG failed to open: their PNG from then on.</summary>
+    private static readonly HashSet<string> FailedSvgs = new(StringComparer.Ordinal);
+    private static readonly bool PngOnly =
+        string.Equals(Environment.GetEnvironmentVariable(SourceVariable), "png", StringComparison.OrdinalIgnoreCase);
+    private static FileIcons? _lookup;
+    private static double _scale = 1;
+    private static bool _logged;
+
+    /// <summary>An SVG fell back to its PNG, or the PNGs were dropped for a new scale: the rows take their image again.</summary>
+    public static event Action? Changed;
+
+    /// <summary>The lookup from map.json; the plain file and folder icons when it is missing or invalid.</summary>
+    public static FileIcons Lookup => _lookup ??= LoadLookup();
+
+    /// <summary>The shared image of an entry called <paramref name="name"/>.</summary>
+    public static ImageSource Image(string name, bool isDirectory, bool expanded) =>
+        Get(Lookup.IconName(name, isDirectory, expanded));
+
+    /// <summary>The shared image of the icon <paramref name="icon"/> (an icon name of map.json).</summary>
+    public static ImageSource Get(string icon)
+    {
+        if (Images.TryGetValue(icon, out ImageSource? cached)) return cached;
+        if (!_logged)
+        {
+            _logged = true;
+            AppLog.Info($"file icons source={(PngOnly ? "png" : "svg")}");
+        }
+        ImageSource image = PngOnly || FailedSvgs.Contains(icon) ? Png(icon) : Svg(icon);
+        Images[icon] = image;
+        return image;
+    }
+
+    /// <summary>The window's rasterization scale: the images are made again for a new one (rasterized and decoded at its pixels).</summary>
+    public static void SetScale(double scale)
+    {
+        if (scale <= 0 || Math.Abs(scale - _scale) < 0.01) return;
+        _scale = scale;
+        if (Images.Count == 0) return;
+        Images.Clear();
+        Changed?.Invoke();
+    }
+
+    /// <summary>The icon's size in pixels at the window's scale.</summary>
+    private static int Pixels => (int)Math.Round(Size * _scale);
+
+    private static ImageSource Svg(string icon)
+    {
+        // The SVGs have only a viewBox: rasterized at the icon's pixel size, so they stay crisp at any scale.
+        var svg = new SvgImageSource(new Uri(System.IO.Path.Combine(Folder, "svg", icon + ".svg")))
+        {
+            RasterizePixelWidth = Pixels,
+            RasterizePixelHeight = Pixels,
+        };
+        svg.OpenFailed += (_, args) =>
+        {
+            AppLog.Info($"file icons svg failed icon={icon} status={args.Status}: png from now on");
+            FailedSvgs.Add(icon);
+            Images[icon] = Png(icon);
+            Changed?.Invoke();
+        };
+        return svg;
+    }
+
+    private static BitmapImage Png(string icon) =>
+        new(new Uri(System.IO.Path.Combine(Folder, "png", icon + "@2x.png"))) { DecodePixelWidth = Pixels };
+
+    private static FileIcons LoadLookup()
+    {
+        try
+        {
+            return new FileIcons(File.ReadAllText(System.IO.Path.Combine(Folder, "map.json")));
+        }
+        catch (Exception error)
+        {
+            AppLog.Info($"file icons: map.json not loaded: {error.GetType().Name}");
+            return new FileIcons("""{"fileNames":{},"fileExtensions":{},"file":"file","folder":"folder","folderExpanded":"folder-open"}""");
+        }
+    }
 }

@@ -12,7 +12,7 @@
 # Takes the VM's lock (see "Lock" below) first, then checks that the VM is ready (its SSD mounted,
 # VMPal Tools connected, no agent or mask on it), starting it when it is stopped or suspended. Then mirrors
 # the windows/ sources (tracked and untracked, not ignored) plus the files the App project links from outside
-# windows/ (App/EditorWeb/, assets/logo.png) to ~/Downloads/FlyPadBuild-src, the VM's Z:\Downloads\FlyPadBuild-src,
+# windows/ (App/EditorWeb/, assets/logo.png, assets/file-icons/) to ~/Downloads/FlyPadBuild-src, the VM's Z:\Downloads\FlyPadBuild-src,
 # keeping timestamps so MSBuild stays incremental, and runs vm-build.ps1 there. Arguments go to vm-build.ps1
 # (-Arch arm64|x64|both, -Configuration Debug|Release, -Test, -NoApp), except -Launch: after a successful build it
 # stops any running FlyPad in the VM and starts C:\Build\FlyPad\app\<arch>\FlyPad.exe (arm64 for -Arch both) in its
@@ -222,7 +222,7 @@ require '.enabled' 'true'
 require '.authorized' 'true'
 
 # The Windows projects link files outside windows/, which the includes below must list too:
-# FlyPad.App.csproj links ..\..\..\App\EditorWeb\** and ..\..\..\assets\logo.png. A new link needs its path added
+# FlyPad.App.csproj links ..\..\..\App\EditorWeb\**, ..\..\..\assets\logo.png and ..\..\..\assets\file-icons\. A new link needs its path added
 # here. bin/ obj/ publish/ releases/ are left out by windows/.gitignore.
 mirror="$HOME/Downloads/FlyPadBuild-src"
 mkdir -p "$mirror"
@@ -230,7 +230,7 @@ rsync -a --delete --delete-excluded \
   --filter='dir-merge,- .gitignore' --exclude='.DS_Store' \
   --include='/windows/***' \
   --include='/App/' --include='/App/EditorWeb/***' \
-  --include='/assets/' --include='/assets/logo.png' \
+  --include='/assets/' --include='/assets/logo.png' --include='/assets/file-icons/***' \
   --exclude='*' \
   "$repo/" "$mirror/"
 

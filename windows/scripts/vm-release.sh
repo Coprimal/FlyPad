@@ -11,7 +11,7 @@
 #        (or held by FLYPAD_LOCK_SESSION's own session), the guest disk under 270 GB and, when the VM runs, no agent,
 #        mask, live FlyPad build or foreign build process on it. Prints "ready" (or "ready (stopped)") and exits 0.
 #        A busy VM or a held lock exits 75; anything else not ready exits 1.
-# build  git archive of <sha> (windows, App/EditorWeb, assets/logo.png) to ~/Downloads/FlyPadRelease-src/<tag>-<sha7>.tar,
+# build  git archive of <sha> (windows, App/EditorWeb, assets/logo.png, assets/file-icons) to ~/Downloads/FlyPadRelease-src/<tag>-<sha7>.tar,
 #        this checkout's windows/scripts mirrored to ~/Downloads/FlyPadRelease-tools, then vm-release.ps1 in the VM:
 #        publish + vpk pack per arch, built-from.txt written last, files copied to a .partial folder on the Mac, which
 #        is checked and renamed to release/windows/X.Y.Z (--qa: release/windows/qa-X.Y.Z; --out DIR names another
@@ -399,7 +399,7 @@ cmd_build() {
   # Built in a host-only folder, then moved in: mv replaces a link at $tar instead of writing through it.
   stage="$(mktemp -d)"
   echo "==> sources: git archive $SHA -> $tar"
-  git archive --format=tar -o "$stage/src.tar" "$SHA" windows App/EditorWeb assets/logo.png
+  git archive --format=tar -o "$stage/src.tar" "$SHA" windows App/EditorWeb assets/logo.png assets/file-icons
   mv -f "$stage/src.tar" "$tar"
   rmdir "$stage"
   echo "==> tools: windows/scripts -> $TOOLS_DIR"

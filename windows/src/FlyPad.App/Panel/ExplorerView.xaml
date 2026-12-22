@@ -189,12 +189,13 @@
                                 Glyph="{x:Bind ChevronGlyph, Mode=OneWay}"
                                 Visibility="{x:Bind ChevronVisibility, Mode=OneWay}"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <FontIcon
+                            <!-- The colored file-type icon: one shared image per icon name (FileIconImages). -->
+                            <Image
                                 Grid.Column="1"
+                                Width="16"
+                                Height="16"
                                 VerticalAlignment="Center"
-                                FontSize="12"
-                                Glyph="{x:Bind IconGlyph, Mode=OneWay}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                Source="{x:Bind Icon, Mode=OneWay}" />
                             <TextBlock
                                 Grid.Column="2"
                                 VerticalAlignment="Center"

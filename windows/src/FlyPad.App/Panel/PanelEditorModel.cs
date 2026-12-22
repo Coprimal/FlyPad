@@ -5,6 +5,7 @@ using FlyPad.Core;
 using FlyPad.Core.Bridge;
 using FlyPad.Core.Documents;
 using FlyPad.Core.Explorer;
+using FlyPad.Core.Search;
 using FlyPad.Editor;
 using FlyPad.Services;
 using Microsoft.UI.Dispatching;
@@ -30,7 +31,7 @@ internal sealed class PanelEditorModel : IDisposable
     private readonly SettingsService _settings;
     /// <summary>Tabs whose "Save changes?" dialog is up or queued.</summary>
     private readonly HashSet<Guid> _confirmingClose = [];
-    /// <summary>When the page last sent each of <c>t</c>, <c>w</c>, <c>s</c>, <c>e</c> and <c>o</c> (Stopwatch ticks).</summary>
+    /// <summary>When the page last sent each of <c>t</c>, <c>w</c>, <c>s</c>, <c>e</c>, <c>o</c> and <c>f</c> (Stopwatch ticks).</summary>
     private readonly Dictionary<string, long> _lastPageKey = new(StringComparer.Ordinal);
     /// <summary>The last queued host step; the next one starts after it.</summary>
     private Task _tail = Task.CompletedTask;
@@ -45,6 +46,8 @@ internal sealed class PanelEditorModel : IDisposable
     /// <summary>The click (or show) that started the wait, and when its placeholder appeared: the timings in the log.</summary>
     private long? _switchStartedAt;
     private long? _placeholderShownAt;
+    /// <summary>The search match to select once its tab is ready (the latest one wins).</summary>
+    private (Guid Id, TextSearch.LineMatch Match, bool Focus)? _pendingReveal;
 
     public PanelEditorModel(SettingsService settings, DispatcherQueue dispatcher)
     {
@@ -65,6 +68,11 @@ internal sealed class PanelEditorModel : IDisposable
             Relocate,
             AnswerDelete);
         Explorer.Failed += ShellActions.Beep;
+        // Attaches itself to the Explorer, which clears it when the folder changes and runs it when its view shows.
+        Search = new SearchController(Explorer,
+            action => dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, () => action()),
+            (delay, action) => Schedule(dispatcher, delay, action),
+            OpenSearchMatch);
         Explorer.SidebarChanged += () => SidebarChanged?.Invoke();
         Host = new EditorHost();
         Wrap = settings.Current.WordWrap;
@@ -89,8 +97,11 @@ internal sealed class PanelEditorModel : IDisposable
 
     public TabStore Store { get; }
 
-    /// <summary>The Explorer sidebar: its tree, and its visibility and width.</summary>
+    /// <summary>The Explorer sidebar: its tree, and its visibility, width and view.</summary>
     public ExplorerController Explorer { get; }
+
+    /// <summary>The sidebar's search in the Explorer's open folder.</summary>
+    public SearchController Search { get; }
 
     public EditorHost Host { get; }
 
@@ -282,6 +293,54 @@ internal sealed class PanelEditorModel : IDisposable
         {
             FocusWhenReady(id);
         }
+    }
+
+    /// <summary>
+    /// A search result (SearchController's openAt): a single click (<paramref name="permanent"/> false) opens the file as the
+    /// preview tab with the keyboard kept in the results; a double click or Enter opens it as a permanent tab with the
+    /// keyboard in the editor. The tab and its placeholder show in this frame (the file is read off the UI thread); the
+    /// match is selected once the tab is ready (<see cref="RevealWhenReady"/>).
+    /// </summary>
+    private void OpenSearchMatch(string path, TextSearch.LineMatch match, bool permanent)
+    {
+        Guid id;
+        if (permanent)
+        {
+            OpenPermanent(path, focus: true);
+            if (Store.ActiveId is not { } active) return;
+            id = active;
+        }
+        else
+        {
+            id = OpenPreview(path, focus: false);
+        }
+        RevealWhenReady(id, match, focus: permanent);
+    }
+
+    /// <summary>
+    /// Once the tab is ready (now when it already shows its content), the page selects the match and scrolls to it; with
+    /// <paramref name="focus"/> false the editor does not take the keyboard (the page draws the match without it). Nothing
+    /// when another tab became active meanwhile or the tab got no editor. The latest call wins.
+    /// </summary>
+    private void RevealWhenReady(Guid id, TextSearch.LineMatch match, bool focus)
+    {
+        _pendingReveal = (id, match, focus);
+        if (id == Store.ActiveId && IsContentReady && _pendingTab is null) RevealPending();
+    }
+
+    /// <summary>The pending reveal, after the host steps already queued (the tab's activate or open), if its tab is still the one shown.</summary>
+    private void RevealPending()
+    {
+        if (_pendingReveal is not { } reveal) return;
+        _pendingReveal = null;
+        if (reveal.Id != Store.ActiveId) return;
+        Enqueue(async () =>
+        {
+            if (reveal.Id != Store.ActiveId || !IsContentReady) return;
+            TextSearch.LineMatch match = reveal.Match;
+            bool revealed = await Host.RevealMatchAsync(TabId(reveal.Id), match.Line, match.From, match.To, reveal.Focus);
+            AppLog.Info($"search reveal tabId={reveal.Id} line={match.Line} from={match.From} to={match.To} focus={reveal.Focus} ok={revealed}");
+        });
     }
 
     /// <summary>A double click on a tab's title: a preview tab becomes a normal one.</summary>
@@ -873,9 +932,10 @@ internal sealed class PanelEditorModel : IDisposable
 
     /// <summary>
     /// A tab shortcut (from the window, or forwarded by the page while the editor has the keyboard): Ctrl+T, Ctrl+Shift+T,
-    /// Ctrl+W, Ctrl+S, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9, Alt+Z, Ctrl+Shift+E (toggle the sidebar), Ctrl+Shift+O (Open
-    /// Folder…). <paramref name="key"/> is <c>t</c>, <c>w</c>, <c>s</c>, <c>tab</c>, <c>z</c>, <c>e</c>, <c>o</c> or a
-    /// digit. True when it was one.
+    /// Ctrl+W, Ctrl+S, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9, Alt+Z, Ctrl+Shift+E (toggle the sidebar; on Search: the
+    /// Explorer), Ctrl+Shift+F (the sidebar on Search, the query focused with its text selected), Ctrl+Shift+O (Open
+    /// Folder…). <paramref name="key"/> is <c>t</c>, <c>w</c>, <c>s</c>, <c>tab</c>, <c>z</c>, <c>e</c>, <c>f</c>,
+    /// <c>o</c> or a digit. True when it was one.
     /// </summary>
     public bool HandleShortcut(string key, bool ctrl, bool shift, bool alt)
     {
@@ -901,6 +961,9 @@ internal sealed class PanelEditorModel : IDisposable
             case "e" when ctrl && shift && !alt:
                 Explorer.ToggleSidebar();
                 return true;
+            case "f" when ctrl && shift && !alt:
+                Explorer.ShowSearch();
+                return true;
             case "o" when ctrl && shift && !alt:
                 ChooseFolder();
                 return true;
@@ -922,11 +985,11 @@ internal sealed class PanelEditorModel : IDisposable
     };
 
     /// <summary>A shortcut the page took before the editor. While renaming, the window has the keyboard, not the page.
-    /// The page is untrusted: close, new-tab, save, sidebar and folder keys faster than a person types are ignored.</summary>
+    /// The page is untrusted: close, new-tab, save, sidebar, search and folder keys faster than a person types are ignored.</summary>
     private void PageKey(EditorKey key)
     {
         if (RenamingId is not null) return;
-        if (key.Key is "t" or "w" or "s" or "e" or "o")
+        if (key.Key is "t" or "w" or "s" or "e" or "o" or "f")
         {
             long now = Stopwatch.GetTimestamp();
             if (_lastPageKey.TryGetValue(key.Key, out long last) && Stopwatch.GetElapsedTime(last, now) < PageKeyInterval)
@@ -983,6 +1046,8 @@ internal sealed class PanelEditorModel : IDisposable
     /// file (only here, never on every store change, so folders the user collapsed stay collapsed).</summary>
     private void ActiveTabChanged(bool focus = true)
     {
+        // A search match waiting for the previous tab never lands later (OpenSearchMatch sets its reveal after this).
+        _pendingReveal = null;
         _focusOnReady = focus && IsWindowActive();
         BeginWait(resetContent: true);
         Explorer.RevealActiveTab();
@@ -1121,6 +1186,12 @@ internal sealed class PanelEditorModel : IDisposable
         {
             _focusOnReady = false;
             _ = Host.FocusAsync();
+        }
+        // A search match waiting for this tab; one for a tab no longer shown is dropped.
+        if (_pendingReveal is { } reveal)
+        {
+            if (reveal.Id == id) RevealPending();
+            else _pendingReveal = null;
         }
     }
 

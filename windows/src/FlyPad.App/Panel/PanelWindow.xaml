@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The panel: the tab row and a hairline across the whole width; below them the Explorer sidebar (while shown), its
-     divider, and the editor column: the toolbar band (sidebar toggle, file path, TOC, WYSIWYG/Source, Wrap, Pin, More), a
+<!-- The panel: the tab row and a hairline across the whole width; below them the sidebar (while shown: the Explorer |
+     Search switcher over the Explorer or the Search view), its divider, and the editor column: the toolbar band (sidebar toggle, file path, TOC, WYSIWYG/Source, Wrap, Pin, More), a
      hairline and the editor area. Only the layout and names are here: tab headers, menus, flyouts, the divider's grab area
      and every handler are built in PanelWindow.xaml.cs. -->
 <Window
@@ -89,7 +89,31 @@
                 <ColumnDefinition x:Name="DividerColumn" Width="0" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <local:ExplorerView x:Name="ExplorerPane" Grid.Column="0" Visibility="Collapsed" />
+            <!-- The sidebar: the Explorer | Search switcher (the toolbar's height), a hairline, then the shown view. -->
+            <Grid x:Name="SidebarPane" Grid.Column="0" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <StackPanel
+                    Grid.Row="0"
+                    MinHeight="34"
+                    Padding="6,3,6,3"
+                    Orientation="Horizontal"
+                    Spacing="2"
+                    Background="{ThemeResource PanelToolbarFill}">
+                    <ToggleButton x:Name="ExplorerViewButton">
+                        <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="SearchViewButton">
+                        <FontIcon Glyph="&#xE721;" FontSize="14" />
+                    </ToggleButton>
+                </StackPanel>
+                <Rectangle Grid.Row="1" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                <local:ExplorerView x:Name="ExplorerPane" Grid.Row="2" />
+                <local:SearchView x:Name="SearchPane" Grid.Row="2" Visibility="Collapsed" />
+            </Grid>
             <Rectangle
                 x:Name="SidebarDivider"
                 Grid.Column="1"

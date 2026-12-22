@@ -45,10 +45,15 @@
   </ItemGroup>
 
   <!-- Unpackaged: files the app loads from disk are copied next to FlyPad.exe. The editor bundle is the macOS app's
-       App/EditorWeb, unchanged (vm-build.sh mirrors these paths into the VM too). -->
+       App/EditorWeb, unchanged (vm-build.sh mirrors these paths into the VM too, and vm-release.sh archives them). -->
   <ItemGroup>
     <Content Include="..\..\..\App\EditorWeb\**" Link="EditorWeb\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\..\assets\logo.png" Link="Assets\logo.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The colored file-type icons (Material Icon Theme subset): SVGs, their PNG fallbacks, the shared map and LICENSE. -->
+    <Content Include="..\..\..\assets\file-icons\svg\**" Link="Assets\file-icons\svg\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\assets\file-icons\png\**" Link="Assets\file-icons\png\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\assets\file-icons\map.json" Link="Assets\file-icons\map.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\assets\file-icons\LICENSE" Link="Assets\file-icons\LICENSE" CopyToOutputDirectory="PreserveNewest" />
     <!-- The window and tray icon (also the exe's, ApplicationIcon). Removed first: WinUI's default items may list it. -->
     <Content Remove="Assets\FlyPad.ico" />
     <Content Include="Assets\FlyPad.ico" CopyToOutputDirectory="PreserveNewest" />

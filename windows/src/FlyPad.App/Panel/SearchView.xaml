@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sidebar's Search view (macOS App/Explorer/SearchView.swift): the query with Match Case / Match Whole Word / Use
+     Regular Expression, "files to include", "files to exclude" with the ignore toggle, the status (summary, "results
+     limited", error), then one ListView of the results flattened (file headers and matches), or an Open Folder button
+     when no folder is open. Only the layout and the row template are here: every handler, and each match's highlighted
+     text (plain Runs), is in SearchView.xaml.cs. -->
+<UserControl
+    x:Class="FlyPad.Panel.SearchView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:FlyPad.Panel">
+    <UserControl.Resources>
+        <!-- A search option's small toggle inside a field. -->
+        <Style x:Key="SearchOptionToggle" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="FontSize" Value="11" />
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <!-- No folder open. -->
+        <StackPanel
+            x:Name="EmptyState"
+            Padding="16"
+            Spacing="10"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Top">
+            <TextBlock
+                HorizontalAlignment="Center"
+                TextAlignment="Center"
+                TextWrapping="Wrap"
+                Text="Open a folder to search in its files."
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Button x:Name="OpenFolderButton" HorizontalAlignment="Center" Content="Open Folder" />
+        </StackPanel>
+
+        <Grid x:Name="SearchArea" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- The fields. -->
+            <StackPanel Grid.Row="0" Padding="6" Spacing="4">
+                <Grid ColumnSpacing="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="QueryBox" Grid.Column="0" MinHeight="28" PlaceholderText="Search" />
+                    <ToggleButton x:Name="MatchCaseButton" Grid.Column="1" Style="{StaticResource SearchOptionToggle}" Content="Aa" />
+                    <ToggleButton x:Name="WholeWordButton" Grid.Column="2" Style="{StaticResource SearchOptionToggle}">
+                        <TextBlock Text="ab" TextDecorations="Underline" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="RegexButton" Grid.Column="3" Style="{StaticResource SearchOptionToggle}" Content=".*" />
+                </Grid>
+                <TextBox x:Name="IncludeBox" MinHeight="28" PlaceholderText="files to include" />
+                <Grid ColumnSpacing="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="ExcludeBox" Grid.Column="0" MinHeight="28" PlaceholderText="files to exclude" />
+                    <ToggleButton x:Name="IgnoreButton" Grid.Column="1" Style="{StaticResource SearchOptionToggle}">
+                        <FontIcon Glyph="&#xED1A;" FontSize="12" />
+                    </ToggleButton>
+                </Grid>
+            </StackPanel>
+
+            <!-- The summary, the "results limited" note and the error; the spinner while a search runs. -->
+            <Grid Grid.Row="1" Padding="10,0,10,4" ColumnSpacing="4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Spacing="2">
+                    <TextBlock x:Name="SummaryText" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="LimitedText" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="ErrorText" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                </StackPanel>
+                <ProgressRing
+                    x:Name="RunningRing"
+                    Grid.Column="1"
+                    Width="12"
+                    Height="12"
+                    VerticalAlignment="Top"
+                    IsActive="False"
+                    Visibility="Collapsed" />
+            </Grid>
+
+            <!-- The results. Transparent, not null: the whole row takes taps. -->
+            <ListView
+                x:Name="Results"
+                Grid.Row="2"
+                Background="Transparent"
+                SelectionMode="Single"
+                SingleSelectionFollowsFocus="False"
+                CanDragItems="False"
+                CanReorderItems="False"
+                IsItemClickEnabled="False">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                        <Setter Property="MinHeight" Value="24" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="local:SearchRowItem">
+                        <Grid Background="Transparent" Padding="4,0,6,0">
+                            <!-- A file's header: chevron, icon, name and folder, match count. -->
+                            <Grid ColumnSpacing="4" Visibility="{x:Bind HeaderVisibility}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="16" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon
+                                    Grid.Column="0"
+                                    VerticalAlignment="Center"
+                                    FontSize="9"
+                                    Glyph="{x:Bind ChevronGlyph, Mode=OneWay}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <Image
+                                    Grid.Column="1"
+                                    Width="16"
+                                    Height="16"
+                                    VerticalAlignment="Center"
+                                    Source="{x:Bind Icon, Mode=OneWay}" />
+                                <TextBlock
+                                    Grid.Column="2"
+                                    VerticalAlignment="Center"
+                                    TextWrapping="NoWrap"
+                                    TextTrimming="CharacterEllipsis"
+                                    MaxLines="1">
+                                    <Run Text="{x:Bind FileName}" />
+                                    <Run Text="{x:Bind FolderSuffix}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </TextBlock>
+                                <Border
+                                    Grid.Column="3"
+                                    MinWidth="18"
+                                    Padding="5,0,5,1"
+                                    VerticalAlignment="Center"
+                                    CornerRadius="8"
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                    <TextBlock HorizontalAlignment="Center" FontSize="11" Text="{x:Bind CountText}" />
+                                </Border>
+                            </Grid>
+                            <!-- A match: its line's text around the match, highlighted (set by the code, plain Runs). -->
+                            <TextBlock
+                                x:Name="MatchText"
+                                Padding="28,0,0,0"
+                                VerticalAlignment="Center"
+                                TextWrapping="NoWrap"
+                                TextTrimming="CharacterEllipsis"
+                                MaxLines="1"
+                                Visibility="{x:Bind MatchVisibility}" />
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -321,12 +321,18 @@ public sealed partial class PanelWindow : Window
     }
 
     /// <summary>The sidebar and its divider while it shows, at the Explorer's width clamped to the body so the editor keeps
-    /// its minimum (<see cref="EdgeSnap.SidebarWidth"/>; the Explorer's width is left alone); nothing (0 wide) while hidden.</summary>
+    /// its minimum (<see cref="EdgeSnap.SidebarWidth"/>; the Explorer's width is left alone); nothing (0 wide) while hidden.
+    /// Under its switcher it shows the Explorer's view: the tree or the search.</summary>
     private void RenderSidebar()
     {
         ExplorerController explorer = _model.Explorer;
         Visibility visibility = explorer.Visible ? Visibility.Visible : Visibility.Collapsed;
-        ExplorerPane.Visibility = visibility;
+        bool search = explorer.View == ExplorerController.SidebarView.Search;
+        SidebarPane.Visibility = visibility;
+        ExplorerPane.Visibility = search ? Visibility.Collapsed : Visibility.Visible;
+        SearchPane.Visibility = search ? Visibility.Visible : Visibility.Collapsed;
+        ExplorerViewButton.IsChecked = !search;
+        SearchViewButton.IsChecked = search;
         SidebarDivider.Visibility = visibility;
         SidebarGrip.Visibility = visibility;
         SidebarColumn.Width = new GridLength(explorer.Visible ? ShownSidebar : 0);
@@ -434,15 +440,36 @@ public sealed partial class PanelWindow : Window
     // ---- Explorer -----------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// The sidebar draws the model's Explorer; its Open Folder… and files dropped on it from other apps come back here. The
-    /// divider's grab area (over the hairline, a few DIPs to each side) sets the sidebar's width live, trading width with
-    /// the editor, which keeps its minimum; the panel's frame is left alone, and the drag's end saves the width.
+    /// The sidebar draws the model's Explorer and its search, under the Explorer | Search switcher; their Open Folder… and
+    /// files dropped on the tree from other apps come back here. The divider's grab area (over the hairline, a few DIPs to
+    /// each side) sets the sidebar's width live, trading width with the editor, which keeps its minimum; the panel's frame
+    /// is left alone, and the drag's end saves the width.
     /// </summary>
     private void SetUpExplorer()
     {
         ExplorerPane.Controller = _model.Explorer;
         ExplorerPane.OpenFolderRequested += _model.ChooseFolder;
         ExplorerPane.FilesDropped += paths => _model.Open(paths);
+        SearchPane.Attach(_model.Explorer, _model.Search);
+        SearchPane.OpenFolderRequested += _model.ChooseFolder;
+        SetHelp(ExplorerViewButton, "Explorer (Ctrl+Shift+E)");
+        SetHelp(SearchViewButton, "Search (Ctrl+Shift+F)");
+        foreach (ToggleButton button in new[] { ExplorerViewButton, SearchViewButton })
+        {
+            button.Padding = new Thickness(7, 4, 7, 4);
+            button.BorderThickness = new Thickness(0);
+        }
+        // A toggle button flips itself on a click: the Explorer says which view shows.
+        ExplorerViewButton.Click += (_, _) =>
+        {
+            _model.Explorer.View = ExplorerController.SidebarView.Explorer;
+            RenderSidebar();
+        };
+        SearchViewButton.Click += (_, _) =>
+        {
+            _model.Explorer.ShowSearch();
+            RenderSidebar();
+        };
         _model.Explorer.Changed += RenderSidebar;
         _model.SidebarChanged += RenderSidebar;
 
@@ -1022,11 +1049,11 @@ public sealed partial class PanelWindow : Window
     // ---- Keys ---------------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// The tab shortcuts (and Ctrl+Shift+E, Ctrl+Shift+O) while the window (the tree included, not the editor) has the
-    /// keyboard; the page forwards them while it has it (bridge-shim.js). Esc, in order: ends a rename (a tab's, or the
-    /// Explorer's name field), else clears the Explorer's filter while the tree has the keyboard, else hides the panel.
-    /// While a tab is renamed the tab shortcuts are swallowed; every other key goes to the field. Auto-repeats of Ctrl+T,
-    /// Ctrl+W, Ctrl+S, Ctrl+Shift+E and Ctrl+Shift+O are swallowed, as the shim drops them.
+    /// The tab shortcuts (and Ctrl+Shift+E, Ctrl+Shift+F, Ctrl+Shift+O) while the window (the tree and the search included,
+    /// not the editor) has the keyboard; the page forwards them while it has it (bridge-shim.js). Esc, in order: ends a
+    /// rename (a tab's, or the Explorer's name field), else clears the Explorer's filter while the tree has the keyboard,
+    /// else hides the panel. While a tab is renamed the tab shortcuts are swallowed; every other key goes to the field.
+    /// Auto-repeats of Ctrl+T, Ctrl+W, Ctrl+S, Ctrl+Shift+E, Ctrl+Shift+F and Ctrl+Shift+O are swallowed, as the shim drops them.
     /// </summary>
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -1051,13 +1078,16 @@ public sealed partial class PanelWindow : Window
         }
         if (e.Key == VirtualKey.Escape && !ctrl && !shift && !alt)
         {
-            // Seen here before the tree: the Explorer takes it first when its name field is open, its tree is filtered, or it has the keyboard.
-            bool explorerFirst = _model.Explorer.NameField is not null || ExplorerPane.HasFilter || ExplorerPane.HasKeyboardFocus;
+            // Seen here before the tree: the Explorer takes it first when its name field is open, its tree is filtered, or it has
+            // the keyboard, while the sidebar shows the tree (a filter left on the hidden tree does not hold Esc in the search).
+            bool treeShown = _model.Explorer.View == ExplorerController.SidebarView.Explorer;
+            bool explorerFirst = _model.Explorer.NameField is not null
+                || (treeShown && (ExplorerPane.HasFilter || ExplorerPane.HasKeyboardFocus));
             if (!explorerFirst || !ExplorerPane.HandleEscape()) RequestHide();
             e.Handled = true;
             return;
         }
-        if (e.KeyStatus.WasKeyDown && ctrl && key is "t" or "w" or "s" or "e" or "o")
+        if (e.KeyStatus.WasKeyDown && ctrl && key is "t" or "w" or "s" or "e" or "o" or "f")
         {
             e.Handled = true;
             return;
@@ -1078,6 +1108,7 @@ public sealed partial class PanelWindow : Window
         VirtualKey.Z => "z",
         VirtualKey.E => "e",
         VirtualKey.O => "o",
+        VirtualKey.F => "f",
         >= VirtualKey.Number1 and <= VirtualKey.Number9 => ((char)('1' + (key - VirtualKey.Number1))).ToString(),
         _ => null,
     };
