@@ -11,9 +11,15 @@ namespace FlyPad.Services;
 
 internal static class ShellActions
 {
-    /// <summary>Moves a file to the Recycle Bin (TabStore's trash for closed untitled tabs). Throws on failure.</summary>
-    public static void MoveToRecycleBin(string path) =>
-        FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+    /// <summary>Moves a file or a folder to the Recycle Bin (TabStore's trash for closed untitled tabs, the Explorer's
+    /// delete). Throws on failure.</summary>
+    public static void MoveToRecycleBin(string path)
+    {
+        if (Directory.Exists(path))
+            FileSystem.DeleteDirectory(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+        else
+            FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+    }
 
     /// <summary>
     /// Explorer with the file selected, started off the UI thread. Explorer reads its own command line (not the C

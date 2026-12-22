@@ -1,9 +1,10 @@
-// The panel window: the tab row (WinUI TabView), the toolbar and the editor area over the window's backdrop. Mac:
-// PanelRootView and TabBarView (App/Panel) and EditorPanel (App/Float). Float/PanelController places, shows and hides it
-// the Settings tab (Settings/SettingsView) and the Update button.
+// The panel window: the tab row (WinUI TabView), the Explorer sidebar (ExplorerView), the toolbar and the editor area over
+// the window's backdrop. Mac: PanelRootView and TabBarView (App/Panel) and EditorPanel (App/Float). Float/PanelController
+// places, shows and hides it the Settings tab (Settings/SettingsView) and the Update button.
 using FlyPad.Core;
 using FlyPad.Core.Bridge;
 using FlyPad.Core.Documents;
+using FlyPad.Core.Explorer;
 using FlyPad.Controls;
 using FlyPad.Services;
 using FlyPad.Settings;
@@ -69,6 +70,10 @@ public sealed partial class PanelWindow : Window
     private Task _dialogs = Task.CompletedTask;
     /// <summary>A "Save changes?" dialog is up.</summary>
     private bool _closeDialogOpen;
+    /// <summary>The Explorer's "Delete?" dialog is up.</summary>
+    private bool _deleteDialogOpen;
+    /// <summary>The sidebar divider is being dragged: the sidebar's width when it started, and the pointer's x then.</summary>
+    private (double Width, double X)? _dividerDrag;
 
     internal PanelWindow(SettingsService settings, ThemeService theme, UpdateService updates)
     {
@@ -83,6 +88,8 @@ public sealed partial class PanelWindow : Window
             PageTheme = () => _theme.Resolved == Core.Settings.AppearanceMode.Light ? EditorTheme.Light : EditorTheme.Dark,
             AskSaveChanges = AskSaveChangesAsync,
             PickSavePath = PickSavePathAsync,
+            PickFolder = PickFolderAsync,
+            ConfirmDelete = ConfirmDeleteAsync,
         };
         _spinnerDelay = dispatcher.CreateTimer();
         _spinnerDelay.Interval = TimeSpan.FromMilliseconds(150);
@@ -108,6 +115,7 @@ public sealed partial class PanelWindow : Window
         EditorArea.Children.Insert(0, _model.Host.WebView);
         SetUpToolbar();
         SetUpTabs();
+        SetUpExplorer();
 
         Root.PreviewKeyDown += OnPreviewKeyDown;
         Root.AddHandler(UIElement.DragOverEvent, new DragEventHandler(OnDragOver), true);
@@ -146,8 +154,19 @@ public sealed partial class PanelWindow : Window
     /// <summary>Between <see cref="Show"/> and <see cref="Hide"/>.</summary>
     internal bool IsShown => _model.IsPanelShown;
 
-    /// <summary>The save dialog or a "Save changes?" dialog is up: a click outside the panel does not close it.</summary>
-    internal bool IsDialogOpen => _model.IsSaveDialogOpen || _closeDialogOpen;
+    /// <summary>A dialog is up (save, Open Folder, "Save changes?", "Delete?"): a click outside the panel does not close it.</summary>
+    internal bool IsDialogOpen => _model.IsSaveDialogOpen || _model.IsFolderDialogOpen || _closeDialogOpen || _deleteDialogOpen;
+
+    /// <summary>The Explorer sidebar showed or hid (toggle, Open Folder, Close Folder): PanelController places the panel
+    /// again for <see cref="SidebarWidth"/>. Never for a divider drag. The window's own layout already follows.</summary>
+    internal event Action? SidebarChanged;
+
+    /// <summary>The sidebar's visible width in DIPs (0 while hidden), beside the editor's.</summary>
+    internal double SidebarWidth => _model.SidebarWidth;
+
+    /// <summary>A sidebar divider drag ended (the new width is in <see cref="SidebarWidth"/>, the panel frame unchanged):
+    /// PanelController saves the sizes. The window saves nothing itself.</summary>
+    internal event Action? SidebarResizeEnded;
 
     /// <summary>Shows the panel and gives the editor the keyboard once it is ready. Starts the editor at the first show.</summary>
     internal void Show()
@@ -170,7 +189,7 @@ public sealed partial class PanelWindow : Window
     /// <summary>A new untitled tab (the tray's New Tab).</summary>
     internal void NewTab() => _model.NewTab();
 
-    /// <summary>Opens files (the command line, a second launch) as tabs; the last one is shown.</summary>
+    /// <summary>Opens files (the command line, a second launch) as tabs; the last one is shown. A folder opens in the Explorer.</summary>
     internal void OpenFiles(IReadOnlyList<string> paths)
     {
         if (paths.Count > 0) _model.Open(paths);
@@ -255,6 +274,7 @@ public sealed partial class PanelWindow : Window
 
     private void SetUpToolbar()
     {
+        SetHelp(SidebarButton, "Toggle Sidebar (Ctrl+Shift+E)");
         SetHelp(TocButton, "Table of Contents");
         SetHelp(WysiwygButton, "WYSIWYG");
         SetHelp(SourceButton, "Markdown Source");
@@ -262,13 +282,19 @@ public sealed partial class PanelWindow : Window
         SetHelp(PinButton, "Keep the panel open when you click elsewhere");
         SetHelp(MoreButton, "More");
         SetHelp(UpdateButton, "Update");
-        foreach (Control control in new Control[] { TocButton, WysiwygButton, SourceButton, WrapButton, PinButton, MoreButton })
+        foreach (Control control in new Control[] { SidebarButton, TocButton, WysiwygButton, SourceButton, WrapButton, PinButton, MoreButton })
         {
             control.Padding = new Thickness(7, 4, 7, 4);
             control.BorderThickness = new Thickness(0);
         }
         TocButton.Background = MoreButton.Background = new SolidColorBrush(Colors.Transparent);
 
+        SidebarButton.Click += (_, _) =>
+        {
+            _model.Explorer.ToggleSidebar();
+            // A toggle button flips itself on a click: the Explorer says whether it shows.
+            RenderSidebar();
+        };
         TocButton.Flyout = TableOfContents();
         WysiwygButton.Click += (_, _) => SwitchMode(EditorMode.Wysiwyg);
         SourceButton.Click += (_, _) => SwitchMode(EditorMode.Source);
@@ -300,8 +326,22 @@ public sealed partial class PanelWindow : Window
     private void Render()
     {
         RenderTabs();
+        RenderSidebar();
         RenderToolbar();
         RenderEditorArea();
+    }
+
+    /// <summary>The sidebar and its divider at the Explorer's width while it shows; nothing (0 wide) while hidden.</summary>
+    private void RenderSidebar()
+    {
+        ExplorerController explorer = _model.Explorer;
+        Visibility visibility = explorer.Visible ? Visibility.Visible : Visibility.Collapsed;
+        ExplorerPane.Visibility = visibility;
+        SidebarDivider.Visibility = visibility;
+        SidebarGrip.Visibility = visibility;
+        SidebarColumn.Width = new GridLength(explorer.Visible ? explorer.Width : 0);
+        DividerColumn.Width = new GridLength(explorer.Visible ? 1 : 0);
+        SidebarButton.IsChecked = explorer.Visible;
     }
 
     private void RenderToolbar()
@@ -401,6 +441,63 @@ public sealed partial class PanelWindow : Window
         CompositionTarget.Rendering += handler;
     }
 
+    // ---- Explorer -----------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The sidebar draws the model's Explorer; its Open Folder… and files dropped on it from other apps come back here. The
+    /// divider's grab area (over the hairline, a few DIPs to each side) sets the sidebar's width live, trading width with
+    /// the editor, which keeps its minimum; the panel's frame is left alone, and the drag's end saves the width.
+    /// </summary>
+    private void SetUpExplorer()
+    {
+        ExplorerPane.Controller = _model.Explorer;
+        ExplorerPane.OpenFolderRequested += _model.ChooseFolder;
+        ExplorerPane.FilesDropped += paths => _model.Open(paths);
+        _model.Explorer.Changed += RenderSidebar;
+        _model.SidebarChanged += () =>
+        {
+            RenderSidebar();
+            SidebarChanged?.Invoke();
+        };
+
+        SidebarGrip = new DividerGrip { Width = 7, Margin = new Thickness(-3, 0, -3, 0), Visibility = Visibility.Collapsed };
+        Grid.SetColumn(SidebarGrip, 1);
+        BodyArea.Children.Add(SidebarGrip);
+        SidebarGrip.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(SidebarGrip).Properties.IsLeftButtonPressed || !SidebarGrip.CapturePointer(e.Pointer)) return;
+            _dividerDrag = (_model.Explorer.Width, e.GetCurrentPoint(BodyArea).Position.X);
+            e.Handled = true;
+        };
+        SidebarGrip.PointerMoved += (_, e) =>
+        {
+            if (_dividerDrag is not { } drag) return;
+            double max = Math.Max(ExplorerController.MinWidth,
+                Math.Min(ExplorerController.MaxWidth, BodyArea.ActualWidth - 1 - EdgeSnap.MinPanelSize.Width));
+            _model.Explorer.SetWidth(Math.Min(drag.Width + e.GetCurrentPoint(BodyArea).Position.X - drag.X, max));
+            RenderSidebar();
+            e.Handled = true;
+        };
+        SidebarGrip.PointerReleased += (_, e) =>
+        {
+            SidebarGrip.ReleasePointerCapture(e.Pointer);
+            EndDividerDrag();
+        };
+        SidebarGrip.PointerCaptureLost += (_, _) => EndDividerDrag();
+    }
+
+    /// <summary>The divider's grab area (made by the code: its resize pointer needs a subclass).</summary>
+    private DividerGrip SidebarGrip { get; set; } = null!;
+
+    private void EndDividerDrag()
+    {
+        if (_dividerDrag is null) return;
+        _dividerDrag = null;
+        _model.Explorer.EndResize();
+        AppLog.Info($"sidebar resized width={_model.Explorer.Width}");
+        SidebarResizeEnded?.Invoke();
+    }
+
     // ---- Tabs ---------------------------------------------------------------------------------------------------
 
     private void SetUpTabs()
@@ -480,6 +577,8 @@ public sealed partial class PanelWindow : Window
         var item = new TabViewItem { IsClosable = false, Tag = id };
         var entry = new TabEntry(item);
         item.ContextFlyout = TabMenu(() => id, withSettings: false);
+        // Added to the tap's select (never exclusive): a preview tab becomes a normal one.
+        item.AddHandler(UIElement.DoubleTappedEvent, new DoubleTappedEventHandler((_, _) => _model.MakePermanent(id)), true);
         item.PointerEntered += (_, _) => SetHovered(entry, id, true);
         item.PointerExited += (_, _) => SetHovered(entry, id, false);
         item.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
@@ -512,7 +611,8 @@ public sealed partial class PanelWindow : Window
         bool unsaved = _model.Store.Unsaved.Contains(id);
         bool renaming = _model.RenamingId == id;
         var state = new HeaderState(document.Title, id == _model.Store.ActiveId, unsaved, missing, document.Pinned, renaming,
-            entry.Hovered, document.Kind == DocumentKind.Scratch ? document.CustomTitle ?? document.Title : document.Title);
+            entry.Hovered, document.Kind == DocumentKind.Scratch ? document.CustomTitle ?? document.Title : document.Title,
+            document.Preview);
         if (state == entry.Shown) return;
         bool keepField = renaming && entry.Shown?.Renaming == true;
         entry.Shown = state;
@@ -536,6 +636,8 @@ public sealed partial class PanelWindow : Window
                 MaxWidth = 160,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 TextDecorations = state.Missing ? TextDecorations.Strikethrough : TextDecorations.None,
+                // A preview tab (an Explorer single click) is italic until it becomes permanent.
+                FontStyle = state.Preview ? FontStyle.Italic : FontStyle.Normal,
                 VerticalAlignment = VerticalAlignment.Center,
             });
         FrameworkElement mark = Mark(id, state);
@@ -798,6 +900,83 @@ public sealed partial class PanelWindow : Window
         }
     }
 
+    /// <summary>The Explorer's "Delete?" for an entry, after any dialog already up or waiting: true to move it to the
+    /// Recycle Bin.</summary>
+    private Task<bool> ConfirmDeleteAsync(string path, bool isDirectory)
+    {
+        Task<bool> next = ConfirmDeleteAfterAsync(_dialogs, path, isDirectory);
+        _dialogs = next;
+        return next;
+    }
+
+    private async Task<bool> ConfirmDeleteAfterAsync(Task previous, string path, bool isDirectory)
+    {
+        try
+        {
+            await previous;
+        }
+        catch (Exception)
+        {
+            // The earlier dialog's failure is its own.
+        }
+        if (_closing || Root.XamlRoot is null) return false;
+        string name = Path.GetFileName(path);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            RequestedTheme = Root.ActualTheme,
+            Title = isDirectory
+                ? $"Are you sure you want to delete \"{name}\" and its contents?"
+                : $"Are you sure you want to delete \"{name}\"?",
+            Content = "You can restore it from the Recycle Bin.",
+            PrimaryButtonText = "Move to Recycle Bin",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        if (Application.Current.Resources.TryGetValue("DefaultContentDialogStyle", out object? style) && style is Style dialogStyle)
+            dialog.Style = dialogStyle;
+        _deleteDialogOpen = true;
+        try
+        {
+            return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        }
+        catch (Exception error)
+        {
+            // The window closed under it: nothing is deleted.
+            AppLog.Info($"delete dialog failed: {error.GetType().Name}");
+            return false;
+        }
+        finally
+        {
+            _deleteDialogOpen = false;
+            KeepOnTop();
+        }
+    }
+
+    /// <summary>Open Folder…: the folder dialog; the folder's path, or null when cancelled.</summary>
+    private async Task<string?> PickFolderAsync()
+    {
+        var picker = new FolderPicker();
+        // The folder picker wants at least one file type, though it lists only folders.
+        picker.FileTypeFilter.Add("*");
+        try
+        {
+            // An unpackaged app's picker needs its owner window.
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            StorageFolder? folder = await picker.PickSingleFolderAsync();
+            return string.IsNullOrEmpty(folder?.Path) ? null : folder.Path;
+        }
+        catch (Exception error)
+        {
+            AppLog.Info($"open folder dialog failed: {error.GetType().Name}");
+            return null;
+        }
+        finally
+        {
+            KeepOnTop();
+        }
+    }
+
     /// <summary>The save dialog, named after the tab: Markdown tabs save as .md (or .markdown), other files keep their
     /// extension. A real file's Save As opens in its folder.</summary>
     private async Task<string?> PickSavePathAsync(Document document, EditorTabKind kind)
@@ -854,10 +1033,11 @@ public sealed partial class PanelWindow : Window
     // ---- Keys ---------------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// The tab shortcuts while the window (not the editor) has the keyboard; the page forwards them while it has it
-    /// (bridge-shim.js). Esc hides the panel. While a tab is renamed, Esc ends the rename and the tab shortcuts are
-    /// swallowed; every other key goes to the field. Auto-repeats of Ctrl+T, Ctrl+W and Ctrl+S are swallowed, as the shim
-    /// drops them.
+    /// The tab shortcuts (and Ctrl+Shift+E, Ctrl+Shift+O) while the window (the tree included, not the editor) has the
+    /// keyboard; the page forwards them while it has it (bridge-shim.js). Esc, in order: ends a rename (a tab's, or the
+    /// Explorer's name field), else clears the Explorer's filter while the tree has the keyboard, else hides the panel.
+    /// While a tab is renamed the tab shortcuts are swallowed; every other key goes to the field. Auto-repeats of Ctrl+T,
+    /// Ctrl+W, Ctrl+S, Ctrl+Shift+E and Ctrl+Shift+O are swallowed, as the shim drops them.
     /// </summary>
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -882,11 +1062,13 @@ public sealed partial class PanelWindow : Window
         }
         if (e.Key == VirtualKey.Escape && !ctrl && !shift && !alt)
         {
-            RequestHide();
+            // Seen here before the tree: the Explorer takes it first when its name field is open, its tree is filtered, or it has the keyboard.
+            bool explorerFirst = _model.Explorer.NameField is not null || ExplorerPane.HasFilter || ExplorerPane.HasKeyboardFocus;
+            if (!explorerFirst || !ExplorerPane.HandleEscape()) RequestHide();
             e.Handled = true;
             return;
         }
-        if (e.KeyStatus.WasKeyDown && ctrl && key is "t" or "w" or "s")
+        if (e.KeyStatus.WasKeyDown && ctrl && key is "t" or "w" or "s" or "e" or "o")
         {
             e.Handled = true;
             return;
@@ -905,6 +1087,8 @@ public sealed partial class PanelWindow : Window
         VirtualKey.W => "w",
         VirtualKey.S => "s",
         VirtualKey.Z => "z",
+        VirtualKey.E => "e",
+        VirtualKey.O => "o",
         >= VirtualKey.Number1 and <= VirtualKey.Number9 => ((char)('1' + (key - VirtualKey.Number1))).ToString(),
         _ => null,
     };
@@ -980,12 +1164,28 @@ public sealed partial class PanelWindow : Window
         _dropIndex = null;
     }
 
+    /// <summary>A drop the Explorer took (a tree row moved, files opened through <see cref="ExplorerView.FilesDropped"/>)
+    /// is left to it, or its files would open twice.</summary>
     private void OnDrop(object sender, DragEventArgs e)
     {
+        if (e.Handled && IsInside(e.OriginalSource, ExplorerPane))
+        {
+            HideDropLine();
+            return;
+        }
         if (!IsOverTabList(e.OriginalSource)) OpenDropped(e, _dropIndex);
     }
 
-    /// <summary>Dropped files open as tabs: where the line was on the tab row, else at the end.</summary>
+    private static bool IsInside(object source, DependencyObject ancestor)
+    {
+        for (var node = source as DependencyObject; node is not null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (ReferenceEquals(node, ancestor)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Dropped files open as tabs: where the line was on the tab row, else at the end. A dropped folder opens in the Explorer.</summary>
     private async void OpenDropped(DragEventArgs e, int? index)
     {
         HideDropLine();
@@ -995,7 +1195,8 @@ public sealed partial class PanelWindow : Window
         try
         {
             IReadOnlyList<IStorageItem> items = await e.DataView.GetStorageItemsAsync();
-            List<string> paths = [.. items.OfType<StorageFile>().Select(file => file.Path).Where(path => !string.IsNullOrEmpty(path))];
+            List<string> paths = [.. items.Where(item => item is StorageFile or StorageFolder).Select(item => item.Path)
+                .Where(path => !string.IsNullOrEmpty(path))];
             if (paths.Count == 0) return;
             AppLog.Info($"files dropped count={paths.Count} index={index ?? -1}");
             _model.Open(paths, index);
@@ -1022,5 +1223,17 @@ public sealed partial class PanelWindow : Window
     }
 
     private sealed record HeaderState(
-        string Title, bool Active, bool Unsaved, bool Missing, bool Pinned, bool Renaming, bool Hovered, string RenameText);
+        string Title, bool Active, bool Unsaved, bool Missing, bool Pinned, bool Renaming, bool Hovered, string RenameText,
+        bool Preview);
+}
+
+/// <summary>The sidebar divider's grab area: transparent, with the left-right resize pointer (a protected property, hence
+/// the subclass).</summary>
+internal sealed partial class DividerGrip : Grid
+{
+    public DividerGrip()
+    {
+        Background = new SolidColorBrush(Colors.Transparent);
+        ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
+    }
 }

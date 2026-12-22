@@ -8,6 +8,11 @@ each version has a section here and one with the same `## [X.Y.Z] - YYYY-MM-DD` 
 
 ## [Unreleased]
 
+### Added
+- Open Folder (Ctrl+Shift+O): a whole folder opens in an Explorer sidebar on the left, as in VS Code. Ctrl+Shift+E (or the toolbar button) shows or hides the sidebar; the panel grows by its width and its divider can be dragged.
+- Preview tabs: a single click on a file opens it in an italic preview tab that the next single click replaces. A double click, the first edit, pinning, Save As, a rename or a move keeps it.
+- File operations in the sidebar: New File, New Folder, rename (F2), Delete (to the Recycle Bin), drag-and-drop move, Copy, Cut and Paste, Copy Path, Copy Relative Path and Reveal in File Explorer. Enter opens the selected file, typing filters the tree, and it refreshes when files change on disk.
+
 ## [0.3.2] - 2026-12-21
 
 ### Added

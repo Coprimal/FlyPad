@@ -4,6 +4,7 @@ using System.Globalization;
 using FlyPad.Core;
 using FlyPad.Core.Bridge;
 using FlyPad.Core.Documents;
+using FlyPad.Core.Explorer;
 using FlyPad.Editor;
 using FlyPad.Services;
 using Microsoft.UI.Dispatching;
@@ -29,12 +30,14 @@ internal sealed class PanelEditorModel : IDisposable
     private readonly SettingsService _settings;
     /// <summary>Tabs whose "Save changes?" dialog is up or queued.</summary>
     private readonly HashSet<Guid> _confirmingClose = [];
-    /// <summary>When the page last sent each of <c>t</c>, <c>w</c> and <c>s</c> (Stopwatch ticks).</summary>
+    /// <summary>When the page last sent each of <c>t</c>, <c>w</c>, <c>s</c>, <c>e</c> and <c>o</c> (Stopwatch ticks).</summary>
     private readonly Dictionary<string, long> _lastPageKey = new(StringComparer.Ordinal);
     /// <summary>The last queued host step; the next one starts after it.</summary>
     private Task _tail = Task.CompletedTask;
     /// <summary>A save dialog is up: another Save… or Save As… is skipped until it closed (no stacked pickers).</summary>
     private bool _saveDialogOpen;
+    /// <summary>The Open Folder dialog is up: another Open Folder… is skipped until it closed.</summary>
+    private bool _folderDialogOpen;
     /// <summary>The tab a show or a switch waits for.</summary>
     private Guid? _pendingTab;
     private bool _focusOnReady;
@@ -51,6 +54,18 @@ internal sealed class PanelEditorModel : IDisposable
             (delay, action) => Schedule(dispatcher, delay, action),
             ShellActions.MoveToRecycleBin,
             () => _settings.Current.DefaultMarkdownMode);
+        // Created after the store's restore: it reads the saved sidebar, so Visible and Width are right from now on.
+        // Its changes come on the UI queue at Normal priority, as the store's.
+        Explorer = new ExplorerController(Store,
+            action => dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, () => action()),
+            (delay, action) => Schedule(dispatcher, delay, action),
+            ShellActions.MoveToRecycleBin,
+            (path, focus) => OpenPreview(path, focus),
+            OpenPermanent,
+            Relocate,
+            AnswerDelete);
+        Explorer.Failed += ShellActions.Beep;
+        Explorer.SidebarChanged += () => SidebarChanged?.Invoke();
         Host = new EditorHost();
         Wrap = settings.Current.WordWrap;
 
@@ -74,7 +89,17 @@ internal sealed class PanelEditorModel : IDisposable
 
     public TabStore Store { get; }
 
+    /// <summary>The Explorer sidebar: its tree, and its visibility and width.</summary>
+    public ExplorerController Explorer { get; }
+
     public EditorHost Host { get; }
+
+    /// <summary>The sidebar's visible width in DIPs: 0 while it is hidden.</summary>
+    public double SidebarWidth => Explorer.Visible ? Explorer.Width : 0;
+
+    /// <summary>The sidebar showed or hid (toggle, Open Folder, Close Folder): the panel is placed again. Never for a
+    /// divider drag.</summary>
+    public event Action? SidebarChanged;
 
     /// <summary>Wrap for Source mode and code tabs: the "Wrap long lines" setting, which the toolbar toggle also writes.</summary>
     public bool Wrap { get; private set; }
@@ -109,8 +134,17 @@ internal sealed class PanelEditorModel : IDisposable
     /// <summary>The save dialog for a tab: the path chosen, or null when cancelled.</summary>
     public Func<Document, EditorTabKind, Task<string?>>? PickSavePath { get; set; }
 
+    /// <summary>The folder dialog for Open Folder…: the folder chosen, or null when cancelled.</summary>
+    public Func<Task<string?>>? PickFolder { get; set; }
+
+    /// <summary>"Delete?" for an Explorer entry (path, is a folder): true to move it to the Recycle Bin.</summary>
+    public Func<string, bool, Task<bool>>? ConfirmDelete { get; set; }
+
     /// <summary>The save dialog is up.</summary>
     public bool IsSaveDialogOpen => _saveDialogOpen;
+
+    /// <summary>The Open Folder dialog is up.</summary>
+    public bool IsFolderDialogOpen => _folderDialogOpen;
 
     /// <summary>The Settings tab is active: the editor stays in place, hidden, and Settings shows over it.</summary>
     public bool IsSettingsActive => Store.ActiveDocument?.Kind == DocumentKind.Settings;
@@ -178,13 +212,15 @@ internal sealed class PanelEditorModel : IDisposable
     /// <summary>
     /// Dropped files and command-line paths, in order: each gets its tab (or its open tab), the last one is shown. New
     /// tabs open from <paramref name="index"/> on (dropped on the tab row), else at the end. The tab and its placeholder
-    /// show at once; the file is read off the UI thread.
+    /// show at once; the file is read off the UI thread. A folder opens in the Explorer instead (the first one).
     /// </summary>
     public void Open(IReadOnlyList<string> paths, int? index = null)
     {
+        bool[] folders = [.. paths.Select(Directory.Exists)];
+        if (paths.Where((_, i) => folders[i]).FirstOrDefault() is { } folder) Explorer.OpenFolder(folder);
         Guid? previous = Store.ActiveId;
         int? next = index;
-        foreach (string path in paths)
+        foreach (string path in paths.Where((_, i) => !folders[i]))
         {
             int count = Store.Tabs.Count;
             Guid id = Store.Open(path, next);
@@ -192,6 +228,180 @@ internal sealed class PanelEditorModel : IDisposable
             if (next is not null && Store.Tabs.Count > count) next = Store.IndexOf(id) + 1;
         }
         if (Store.ActiveId != previous) ActiveTabChanged();
+    }
+
+    // ---- Explorer -----------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// An Explorer single click (<paramref name="focus"/> false) or keyboard open (true). The file's open tab (the preview
+    /// itself included: a re-click, or the single tap of a double click) is only selected, and nothing is replaced or
+    /// closed. Else a new preview tab takes the place of the current preview (<see cref="TabOrder.PreviewSlot"/>), or goes
+    /// at the end; it and its placeholder show in this frame. The replaced preview is flushed after that
+    /// (<see cref="FinishReplacing"/>). <paramref name="focus"/>: the editor takes the keyboard once ready; else it stays
+    /// where it is (the tree).
+    /// </summary>
+    public Guid OpenPreview(string path, bool focus)
+    {
+        path = Path.GetFullPath(path);
+        if (Store.TabOpeningFile(path, Guid.Empty) is { } existing)
+        {
+            if (existing != Store.ActiveId)
+            {
+                CancelRename();
+                Store.Select(existing);
+                ActiveTabChanged(focus);
+            }
+            else if (focus)
+            {
+                FocusWhenReady(existing);
+            }
+            return existing;
+        }
+        CancelRename();
+        Guid? replaced = TabOrder.PreviewSlot(Store.Tabs, Store.Unsaved, Store.PreviewsBeingReplaced) is { } slot
+            ? Store.Tabs[slot].Id
+            : null;
+        if (replaced is { } old) Store.PreviewsBeingReplaced.Add(old);
+        Guid id = Store.InsertPreview(path, replaced);
+        AppLog.Info($"preview opened tabId={id} replacing={(replaced is { } r ? r.ToString() : "none")}");
+        ActiveTabChanged(focus);
+        if (replaced is { } previous) FinishReplacing(previous);
+        return id;
+    }
+
+    /// <summary>An Explorer double click or Enter: the file's open tab is selected, else it opens at the end (never in
+    /// the preview's place); either way it becomes permanent. <paramref name="focus"/>: the editor takes the keyboard.</summary>
+    public void OpenPermanent(string path, bool focus)
+    {
+        Guid? previous = Store.ActiveId;
+        Guid id = Store.Open(path);
+        Store.MakePermanent(id);
+        if (Store.ActiveId != previous)
+        {
+            CancelRename();
+            ActiveTabChanged(focus);
+        }
+        else if (focus)
+        {
+            FocusWhenReady(id);
+        }
+    }
+
+    /// <summary>A double click on a tab's title: a preview tab becomes a normal one.</summary>
+    public void MakePermanent(Guid id) => Store.MakePermanent(id);
+
+    /// <summary>
+    /// Rename or move of a file or folder in the Explorer (<see cref="TabStore.Relocate"/>). On success the tab of the
+    /// moved file itself becomes permanent and each re-pathed tab's editor is refreshed (its kind or language may change
+    /// with the name). <paramref name="done"/> gets the store's result.
+    /// </summary>
+    public void Relocate(string from, string to, Action<bool> done)
+    {
+        List<Document> before = [.. Store.Tabs];
+        Store.Relocate(from, to, ok =>
+        {
+            if (ok)
+            {
+                foreach (Document document in before)
+                {
+                    // Windows paths: case ignored, as the tree and a dropped file may spell it otherwise.
+                    if (string.Equals(document.Path, from, StringComparison.OrdinalIgnoreCase)) Store.MakePermanent(document.Id);
+                }
+                List<Document> moved = [.. before.Where(document =>
+                    Store.Find(document.Id) is { } after && !string.Equals(after.Path, document.Path, StringComparison.Ordinal))];
+                if (moved.Count > 0)
+                {
+                    Enqueue(async () =>
+                    {
+                        foreach (Document document in moved) await RefreshEditorAsync(document.Id, document);
+                    });
+                }
+            }
+            done(ok);
+        });
+    }
+
+    /// <summary>
+    /// The preview a new one replaced: its editor is flushed outside the host queue, as <see cref="Close"/> does, so this
+    /// never waits behind the new tab's read. An edit that landed (or a pin, or the tab shown again meanwhile) keeps it as
+    /// a normal tab; else it closes the usual way without going to Reopen Closed Tab. Either way it leaves
+    /// <see cref="TabStore.PreviewsBeingReplaced"/>.
+    /// </summary>
+    private async void FinishReplacing(Guid id)
+    {
+        string tabId = TabId(id);
+        try
+        {
+            foreach (EditorEdit edit in await Host.FlushAsync(tabId)) Store.Apply(edit);
+        }
+        finally
+        {
+            Store.PreviewsBeingReplaced.Remove(id);
+        }
+        if (Store.Find(id) is not { } document) return;
+        if (!document.Preview || document.Pinned || Store.Unsaved.Contains(id) || Store.ActiveId == id)
+        {
+            Store.MakePermanent(id);
+            AppLog.Info($"preview kept tabId={id}");
+        }
+        else
+        {
+            AppLog.Info($"preview replaced tabId={id}");
+            PerformClose(id, remember: false);
+        }
+    }
+
+    /// <summary>The active tab's editor takes the keyboard: now when it shows its content, else once it is ready.</summary>
+    private void FocusWhenReady(Guid id)
+    {
+        if (id != Store.ActiveId || !IsWindowActive()) return;
+        if (IsContentReady) _ = Host.FocusAsync();
+        else if (_pendingTab == id) _focusOnReady = true;
+    }
+
+    /// <summary>Open Folder… (Ctrl+Shift+O, the Explorer's "⋯" menu and empty state): the folder dialog; the chosen folder
+    /// opens in the Explorer. One dialog at a time.</summary>
+    public async void ChooseFolder()
+    {
+        CancelRename();
+        if (PickFolder is null) return;
+        if (_folderDialogOpen)
+        {
+            AppLog.Info("open folder dialog already open");
+            return;
+        }
+        _folderDialogOpen = true;
+        AppLog.Info("open folder dialog shown");
+        string? path;
+        try
+        {
+            path = await PickFolder();
+        }
+        finally
+        {
+            _folderDialogOpen = false;
+        }
+        if (path is null)
+        {
+            AppLog.Info("open folder cancelled");
+            return;
+        }
+        Explorer.OpenFolder(path);
+    }
+
+    /// <summary>The Explorer's delete confirmation: the window's dialog, answered on the UI thread (no dialog: not deleted).</summary>
+    private async void AnswerDelete(string path, bool isDirectory, Action<bool> answer)
+    {
+        bool confirmed = false;
+        try
+        {
+            if (ConfirmDelete is { } ask) confirmed = await ask(path, isDirectory);
+        }
+        catch (Exception error)
+        {
+            AppLog.Info($"delete dialog failed: {error.GetType().Name}");
+        }
+        answer(confirmed);
     }
 
     /// <summary>Ctrl+1 to Ctrl+8 select that tab, Ctrl+9 the last one.</summary>
@@ -279,15 +489,16 @@ internal sealed class PanelEditorModel : IDisposable
     /// <summary>
     /// Removes the tab at once, then takes its unsent edit (flush), so it is written before the store trashes or deletes
     /// an untitled tab's file, and closes its editor. The Settings tab has no editor: it is just removed.
+    /// <paramref name="remember"/> false (a replaced preview) keeps it out of Reopen Closed Tab.
     /// </summary>
-    private void PerformClose(Guid id)
+    private void PerformClose(Guid id, bool remember = true)
     {
         if (Store.Find(id) is not { } document) return;
         Guid? previous = Store.ActiveId;
         Store.Close(id);
         if (document.Kind == DocumentKind.Settings)
         {
-            Store.FinishClose(id);
+            Store.FinishClose(id, remember);
         }
         else
         {
@@ -295,7 +506,7 @@ internal sealed class PanelEditorModel : IDisposable
             Enqueue(async () =>
             {
                 foreach (EditorEdit edit in await Host.FlushAsync(tabId)) Store.Apply(edit);
-                Store.FinishClose(id);
+                Store.FinishClose(id, remember);
                 await Host.CloseAsync(tabId);
             });
         }
@@ -665,8 +876,9 @@ internal sealed class PanelEditorModel : IDisposable
 
     /// <summary>
     /// A tab shortcut (from the window, or forwarded by the page while the editor has the keyboard): Ctrl+T, Ctrl+Shift+T,
-    /// Ctrl+W, Ctrl+S, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9, Alt+Z. <paramref name="key"/> is <c>t</c>, <c>w</c>, <c>s</c>,
-    /// <c>tab</c>, <c>z</c> or a digit. True when it was one.
+    /// Ctrl+W, Ctrl+S, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9, Alt+Z, Ctrl+Shift+E (toggle the sidebar), Ctrl+Shift+O (Open
+    /// Folder…). <paramref name="key"/> is <c>t</c>, <c>w</c>, <c>s</c>, <c>tab</c>, <c>z</c>, <c>e</c>, <c>o</c> or a
+    /// digit. True when it was one.
     /// </summary>
     public bool HandleShortcut(string key, bool ctrl, bool shift, bool alt)
     {
@@ -689,6 +901,12 @@ internal sealed class PanelEditorModel : IDisposable
                 return true;
             case "z" when alt && !ctrl && !shift:
                 return ToggleWrap();
+            case "e" when ctrl && shift && !alt:
+                Explorer.ToggleSidebar();
+                return true;
+            case "o" when ctrl && shift && !alt:
+                ChooseFolder();
+                return true;
             case [>= '1' and <= '9'] when ctrl && !shift && !alt:
                 SelectNumber(key[0] - '0');
                 return true;
@@ -707,11 +925,11 @@ internal sealed class PanelEditorModel : IDisposable
     };
 
     /// <summary>A shortcut the page took before the editor. While renaming, the window has the keyboard, not the page.
-    /// The page is untrusted: close, new-tab and save keys faster than a person types are ignored.</summary>
+    /// The page is untrusted: close, new-tab, save, sidebar and folder keys faster than a person types are ignored.</summary>
     private void PageKey(EditorKey key)
     {
         if (RenamingId is not null) return;
-        if (key.Key is "t" or "w" or "s")
+        if (key.Key is "t" or "w" or "s" or "e" or "o")
         {
             long now = Stopwatch.GetTimestamp();
             if (_lastPageKey.TryGetValue(key.Key, out long last) && Stopwatch.GetElapsedTime(last, now) < PageKeyInterval)
@@ -763,11 +981,14 @@ internal sealed class PanelEditorModel : IDisposable
         _placeholderShownAt = Stopwatch.GetTimestamp();
     }
 
-    /// <summary>A click (or shortcut, menu) changed the active tab: the placeholder shows in this frame.</summary>
-    private void ActiveTabChanged()
+    /// <summary>A click (or shortcut, menu) changed the active tab: the placeholder shows in this frame. <paramref name="focus"/>
+    /// false (an Explorer preview): the editor does not take the keyboard once ready. The Explorer reveals the new active
+    /// file (only here, never on every store change, so folders the user collapsed stay collapsed).</summary>
+    private void ActiveTabChanged(bool focus = true)
     {
-        _focusOnReady = IsWindowActive();
+        _focusOnReady = focus && IsWindowActive();
         BeginWait(resetContent: true);
+        Explorer.RevealActiveTab();
     }
 
     /// <summary>Starts waiting for the active tab while the panel is shown; a tab without an editor is done at once.</summary>
@@ -961,5 +1182,9 @@ internal sealed class PanelEditorModel : IDisposable
         public void Dispose() => timer.Stop();
     }
 
-    public void Dispose() => Store.Dispose();
+    public void Dispose()
+    {
+        Explorer.Dispose();
+        Store.Dispose();
+    }
 }

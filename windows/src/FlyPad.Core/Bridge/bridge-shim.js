@@ -6,9 +6,10 @@
 // allow-listed names only, awaits the result and posts `{type: '__reply', id, ok: true, value}` or
 // `{type: '__reply', id, ok: false, error}`. No string from the host is ever evaluated.
 // Host shortcuts: while WebView2 has the focus, the XAML host never sees its keys. The shim takes exactly Ctrl+T,
-// Ctrl+Shift+T, Ctrl+W, Ctrl+S, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1..Ctrl+9 and Alt+Z in a capture-phase `keydown` (before
-// the editor; not while composing, and not the auto-repeats of T, W and S) and posts
-// `{type: 'key', key: 't'|'w'|'s'|'tab'|'1'..'9'|'z', ctrl, shift, alt}`. Every other key is left to the page.
+// Ctrl+Shift+T, Ctrl+W, Ctrl+S, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1..Ctrl+9, Alt+Z, Ctrl+Shift+E (toggle the sidebar) and
+// Ctrl+Shift+O (open a folder) in a capture-phase `keydown` (before the editor; not while composing, and not the
+// auto-repeats of T, W, S, E and O) and posts `{type: 'key', key: 't'|'w'|'s'|'tab'|'1'..'9'|'z'|'e'|'o', ctrl, shift,
+// alt}`. Every other key is left to the page.
 // Letters match by the character typed (`event.key`), as on macOS, so they follow AZERTY, QWERTZ and Dvorak;
 // `event.code` stands in only when the key types no Latin letter (Cyrillic, Greek, Hebrew...): a Latin letter outside
 // a-z (BÉPO's é on the physical W key) is that letter, never the physical key's. Digits and Tab match by `event.code`
@@ -46,6 +47,8 @@
     if (char === 'w') return ctrl && !shift && !alt && !event.repeat ? 'w' : null
     if (char === 's') return ctrl && !shift && !alt && !event.repeat ? 's' : null
     if (char === 'z') return alt && !ctrl && !shift ? 'z' : null
+    if (char === 'e') return ctrl && shift && !alt && !event.repeat ? 'e' : null
+    if (char === 'o') return ctrl && shift && !alt && !event.repeat ? 'o' : null
     return null
   }
 

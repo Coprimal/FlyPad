@@ -78,14 +78,21 @@ public class EditorBridgeTests
         bridge.Receive("""{"type":"key","key":"tab","ctrl":true,"shift":false,"alt":false}""");
         bridge.Receive("""{"type":"key","key":"z","ctrl":false,"shift":false,"alt":true}""");
         bridge.Receive("""{"type":"key","key":"s","ctrl":true,"shift":false,"alt":false}""");
+        bridge.Receive("""{"type":"key","key":"e","ctrl":true,"shift":true,"alt":false}""");
+        bridge.Receive("""{"type":"key","key":"o","ctrl":true,"shift":true,"alt":false}""");
         // Not a forwarded shortcut, a disallowed modifier, a non-boolean modifier: page script is untrusted.
         bridge.Receive("""{"type":"key","key":"q","ctrl":true,"shift":false,"alt":false}""");
         bridge.Receive("""{"type":"key","key":"t","ctrl":true,"shift":false,"alt":true}""");
         bridge.Receive("""{"type":"key","key":"w","ctrl":1,"shift":false,"alt":false}""");
         bridge.Receive("""{"type":"key","key":"s","ctrl":true,"shift":true,"alt":false}""");
+        // The sidebar and folder keys only with exactly Ctrl+Shift (Ctrl+E is the page's).
+        bridge.Receive("""{"type":"key","key":"e","ctrl":true,"shift":false,"alt":false}""");
+        bridge.Receive("""{"type":"key","key":"o","ctrl":true,"shift":true,"alt":true}""");
+        bridge.Receive("""{"type":"key","key":"e","ctrl":false,"shift":true,"alt":false}""");
 
         Assert.Equal(
-            [new EditorKey("tab", true, false, false), new EditorKey("z", false, false, true), new EditorKey("s", true, false, false)],
+            [new EditorKey("tab", true, false, false), new EditorKey("z", false, false, true), new EditorKey("s", true, false, false),
+             new EditorKey("e", true, true, false), new EditorKey("o", true, true, false)],
             keys);
     }
 

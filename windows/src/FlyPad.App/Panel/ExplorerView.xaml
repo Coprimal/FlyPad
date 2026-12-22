@@ -1,0 +1,234 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Explorer sidebar (macOS App/Explorer/ExplorerView.swift): a header (the folder's name, New File, New Folder,
+     Refresh, Collapse All and "⋯"), then the folder's tree (a filter bar while filtering, one ListView of the flattened
+     visible rows, each indented by its depth, with a chevron for folders and an inline name field), or an Open Folder
+     button when no folder is open. Only the layout and the row template are here: every handler is in ExplorerView.xaml.cs. -->
+<UserControl
+    x:Class="FlyPad.Panel.ExplorerView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:FlyPad.Panel">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <!-- The header band: the same fill as the panel's toolbar (PanelWindow's PanelToolbarFill). -->
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="ExplorerHeaderFill" Color="#59000000" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="ExplorerHeaderFill" Color="#0F000000" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="ExplorerHeaderFill" Color="Transparent" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- The header: the same height as the toolbar. -->
+        <Grid
+            Grid.Row="0"
+            MinHeight="34"
+            Padding="10,3,4,3"
+            ColumnSpacing="2"
+            Background="{ThemeResource ExplorerHeaderFill}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+                x:Name="HeaderTitle"
+                Grid.Column="0"
+                VerticalAlignment="Center"
+                Style="{StaticResource BodyStrongTextBlockStyle}"
+                TextWrapping="NoWrap"
+                TextTrimming="CharacterEllipsis"
+                MaxLines="1"
+                Text="Explorer" />
+            <StackPanel x:Name="HeaderActions" Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                <Button x:Name="NewFileButton" Padding="6,4,6,4" BorderThickness="0" Background="Transparent">
+                    <FontIcon Glyph="&#xE8A5;" FontSize="14" />
+                </Button>
+                <Button x:Name="NewFolderButton" Padding="6,4,6,4" BorderThickness="0" Background="Transparent">
+                    <FontIcon Glyph="&#xE8F4;" FontSize="14" />
+                </Button>
+                <Button x:Name="RefreshButton" Padding="6,4,6,4" BorderThickness="0" Background="Transparent">
+                    <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                </Button>
+                <Button x:Name="CollapseAllButton" Padding="6,4,6,4" BorderThickness="0" Background="Transparent">
+                    <FontIcon Glyph="&#xF165;" FontSize="14" />
+                </Button>
+            </StackPanel>
+            <Button x:Name="MoreActionsButton" Grid.Column="2" Padding="6,4,6,4" BorderThickness="0" Background="Transparent">
+                <FontIcon Glyph="&#xE712;" FontSize="14" />
+            </Button>
+        </Grid>
+
+        <Rectangle Grid.Row="1" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+        <!-- No folder open. -->
+        <StackPanel
+            x:Name="EmptyState"
+            Grid.Row="2"
+            Padding="16"
+            Spacing="10"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Top">
+            <TextBlock
+                HorizontalAlignment="Center"
+                TextAlignment="Center"
+                TextWrapping="Wrap"
+                Text="You have not yet opened a folder."
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Button x:Name="OpenFolderButton" HorizontalAlignment="Center" Content="Open Folder" />
+        </StackPanel>
+
+        <!-- The tree: the filter bar while filtering, the root's spinner or "No matches", and the rows. -->
+        <Grid x:Name="TreeArea" Grid.Row="2" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <!-- The filter typed in the tree: a label (the tree keeps the keyboard, so Up and Down walk the matches). -->
+            <Grid
+                x:Name="FilterBar"
+                Grid.Row="0"
+                Height="24"
+                Margin="6,6,6,0"
+                Padding="8,0,2,0"
+                ColumnSpacing="4"
+                CornerRadius="6"
+                Visibility="Collapsed"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon
+                    Grid.Column="0"
+                    VerticalAlignment="Center"
+                    FontSize="10"
+                    Glyph="&#xE71C;"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="FilterText" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <Button
+                    x:Name="ClearFilterButton"
+                    Grid.Column="2"
+                    Padding="4,2,4,2"
+                    VerticalAlignment="Center"
+                    BorderThickness="0"
+                    Background="Transparent">
+                    <FontIcon Glyph="&#xE711;" FontSize="10" />
+                </Button>
+            </Grid>
+            <StackPanel Grid.Row="1">
+                <ProgressRing
+                    x:Name="RootSpinner"
+                    Width="16"
+                    Height="16"
+                    Margin="8"
+                    IsActive="False"
+                    Visibility="Collapsed" />
+                <TextBlock
+                    x:Name="NoMatches"
+                    Margin="10,8,10,8"
+                    Text="No matches"
+                    Visibility="Collapsed"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+            <!-- Transparent, not null: the empty space takes right-clicks (the folder's menu) and drops (into the folder). -->
+            <ListView
+                x:Name="List"
+                Grid.Row="2"
+                Background="Transparent"
+                SelectionMode="Single"
+                SingleSelectionFollowsFocus="False"
+                CanDragItems="True"
+                CanReorderItems="False"
+                AllowDrop="True"
+                IsItemClickEnabled="False">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                        <Setter Property="MinHeight" Value="24" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="local:ExplorerRowItem">
+                        <!-- Transparent, not null: the whole row takes taps and drops, not only its text. A cut row is dimmed. -->
+                        <Grid
+                            AllowDrop="True"
+                            Background="Transparent"
+                            Padding="{x:Bind Indent, Mode=OneWay}"
+                            ColumnSpacing="4"
+                            Opacity="{x:Bind RowOpacity, Mode=OneWay}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="16" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <FontIcon
+                                Grid.Column="0"
+                                VerticalAlignment="Center"
+                                FontSize="9"
+                                Glyph="{x:Bind ChevronGlyph, Mode=OneWay}"
+                                Visibility="{x:Bind ChevronVisibility, Mode=OneWay}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <FontIcon
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                FontSize="12"
+                                Glyph="{x:Bind IconGlyph, Mode=OneWay}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock
+                                Grid.Column="2"
+                                VerticalAlignment="Center"
+                                TextTrimming="CharacterEllipsis"
+                                Text="{x:Bind Name, Mode=OneWay}"
+                                Visibility="{x:Bind LabelVisibility, Mode=OneWay}" />
+                            <!-- The name field (rename, or a new file's or folder's name): its text is set by the code when it opens, never bound. -->
+                            <TextBox
+                                x:Name="NameBox"
+                                Grid.Column="2"
+                                Grid.ColumnSpan="2"
+                                MinHeight="24"
+                                Padding="4,2,4,2"
+                                VerticalAlignment="Center"
+                                Visibility="{x:Bind FieldVisibility, Mode=OneWay}" />
+                            <!-- The folder's listing is taking a while. -->
+                            <ProgressRing
+                                Grid.Column="3"
+                                Width="16"
+                                Height="16"
+                                IsActive="{x:Bind IsLoading, Mode=OneWay}"
+                                Visibility="{x:Bind LoadingVisibility, Mode=OneWay}" />
+                            <TextBlock
+                                Grid.Row="1"
+                                Grid.Column="2"
+                                Grid.ColumnSpan="2"
+                                TextWrapping="Wrap"
+                                Text="{x:Bind Error, Mode=OneWay}"
+                                Visibility="{x:Bind ErrorVisibility, Mode=OneWay}"
+                                Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -117,36 +117,49 @@ public static class EdgeSnap
     }
 
     /// <summary>
-    /// The panel's frame for a wanted <paramref name="size"/>, anchored to <paramref name="button"/> on
-    /// <paramref name="edge"/>: it opens upward from a bottom button and downward from a top one, centred on the button's
-    /// x, and stays inside <paramref name="visible"/>, <see cref="ScreenInset"/> from its edges. The size is clamped to at
-    /// least <see cref="MinPanelSize"/>, at most that inset width and the height left beyond the button (so the panel never
+    /// The panel's frame for a wanted editor <paramref name="size"/> (the sidebar excluded), anchored to
+    /// <paramref name="button"/> on <paramref name="edge"/>: it opens upward from a bottom button and downward from a top
+    /// one, the editor part centred on the button's x and a <paramref name="sidebar"/> wide strip on its left, and stays
+    /// inside <paramref name="visible"/>, <see cref="ScreenInset"/> from its edges (so near the left edge the whole frame is
+    /// pushed right, away from it). The size is clamped to at least <see cref="MinPanelSize"/> (its width plus
+    /// <paramref name="sidebar"/>), at most that inset width and the height left beyond the button (so the panel never
     /// covers it). Used on open.
     /// </summary>
-    public static ScreenRect PanelFrame(ScreenSize size, ScreenRect button, ButtonEdge edge, ScreenRect visible)
+    public static ScreenRect PanelFrame(ScreenSize size, ScreenRect button, ButtonEdge edge, ScreenRect visible,
+        double sidebar = 0)
     {
         var area = PanelArea(visible);
-        var width = Math.Min(Math.Max(size.Width, MinPanelSize.Width), area.Width);
-        var x = Math.Min(Math.Max(button.MidX - width / 2, area.Left), area.Right - width);
+        var width = Math.Min(Math.Max(size.Width, MinPanelSize.Width) + sidebar, area.Width);
+        var editorWidth = width - sidebar;
+        var x = Math.Min(Math.Max(button.MidX - editorWidth / 2 - sidebar, area.Left), area.Right - width);
         var (y, height) = AnchoredSpan(size.Height, button, edge, area);
         return new ScreenRect(x, y, width, height);
     }
+
+    /// <summary>
+    /// The middle x of <paramref name="frame"/>'s editor part, right of a <paramref name="sidebar"/> wide strip: where the
+    /// button goes for a panel moved to <paramref name="frame"/>, so <see cref="PanelFrame"/> gives that frame back.
+    /// </summary>
+    public static double EditorMidX(ScreenRect frame, double sidebar) => frame.MidX + sidebar / 2;
 
     /// <summary>
     /// The panel's frame during a live resize, from the frame <paramref name="proposed"/> for the drag: the button-side edge
     /// goes back to its anchor (so a drag of that edge grows the far one instead), the height is clamped as in
     /// <see cref="PanelFrame"/>, and the x edges stay where the drag put them (the non-dragged one fixed, not re-centred on
     /// the button), cut <see cref="ScreenInset"/> inside the work area's sides. A panel left narrower than
-    /// <see cref="MinPanelSize"/> by that cut (only one pushed off-screen) is shifted back in.
+    /// <see cref="MinPanelSize"/> (its width plus <paramref name="sidebar"/>) by that cut (only one pushed off-screen) is
+    /// shifted back in.
     /// </summary>
-    public static ScreenRect LiveResizedPanelFrame(ScreenRect proposed, ScreenRect button, ButtonEdge edge, ScreenRect visible)
+    public static ScreenRect LiveResizedPanelFrame(ScreenRect proposed, ScreenRect button, ButtonEdge edge, ScreenRect visible,
+        double sidebar = 0)
     {
         var area = PanelArea(visible);
+        var minWidth = MinPanelSize.Width + sidebar;
         var left = Math.Max(proposed.Left, area.Left);
         var right = Math.Min(proposed.Right, area.Right);
-        if (right - left < MinPanelSize.Width)
+        if (right - left < minWidth)
         {
-            var width = Math.Min(MinPanelSize.Width, area.Width);
+            var width = Math.Min(minWidth, area.Width);
             left = Math.Min(Math.Max(proposed.Left, area.Left), area.Right - width);
             right = left + width;
         }
