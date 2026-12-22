@@ -64,11 +64,18 @@ public sealed record Document
 
     /// <summary>An untitled tab's title set with Rename; null: "Untitled N".</summary>
     public string? CustomTitle { get; init; }
+
+    /// <summary>
+    /// A preview tab (italic title): the next preview opened replaces it, until an edit, a double click, a pin, Save As or a
+    /// rename makes it permanent.
+    /// </summary>
+    public bool Preview { get; init; }
 }
 
 /// <summary>
 /// The JSON of the macOS app: exact lowercase enum names (JsonStringEnumConverter also takes other cases and lists) and
-/// an uppercase id. <c>pinned</c> is written only when true, the other optional keys only when set; keys are sorted.
+/// an uppercase id. <c>pinned</c> and <c>preview</c> are written only when true, the other optional keys only when set;
+/// keys are sorted.
 /// </summary>
 internal sealed class DocumentJsonConverter : JsonConverter<Document>
 {
@@ -84,6 +91,7 @@ internal sealed class DocumentJsonConverter : JsonConverter<Document>
         EditorMode? mode = null;
         var pinned = false;
         string? customTitle = null;
+        var preview = false;
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
             var key = reader.GetString();
@@ -108,6 +116,9 @@ internal sealed class DocumentJsonConverter : JsonConverter<Document>
                 case "customTitle":
                     customTitle = reader.GetString();
                     break;
+                case "preview":
+                    preview = reader.TokenType != JsonTokenType.Null && reader.GetBoolean();
+                    break;
                 default:
                     // Not Skip: it throws when the file is larger than the serializer's first buffer. The serializer has read
                     // the whole tab before it calls Read, so this always skips the value.
@@ -123,6 +134,7 @@ internal sealed class DocumentJsonConverter : JsonConverter<Document>
             Mode = mode,
             Pinned = pinned,
             CustomTitle = customTitle,
+            Preview = preview,
         };
     }
 
@@ -135,6 +147,7 @@ internal sealed class DocumentJsonConverter : JsonConverter<Document>
         if (value.Mode is { } mode) writer.WriteString("mode", NameOf(mode));
         if (value.Path is { } path) writer.WriteString("path", path);
         if (value.Pinned) writer.WriteBoolean("pinned", true);
+        if (value.Preview) writer.WriteBoolean("preview", true);
         writer.WriteEndObject();
     }
 

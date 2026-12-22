@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace FlyPad.Core;
 
-/// <summary>The tabs in order and the active one.</summary>
+/// <summary>The tabs in order, the active one and the Explorer sidebar's state.</summary>
 public sealed record Session
 {
     public static readonly Session Empty = new() { Tabs = [] };
@@ -14,12 +14,44 @@ public sealed record Session
     // Declared in the order of the JSON's sorted keys.
     public Guid? ActiveTab { get; init; }
 
+    /// <summary>Null (left out of the JSON) when the sidebar has nothing to keep. Optional, so an older session still loads.</summary>
+    public ExplorerSession? Explorer { get; init; }
+
     public required IReadOnlyList<Document> Tabs { get; init; }
 
     // A record compares a list by reference.
-    public bool Equals(Session? other) => other is not null && ActiveTab == other.ActiveTab && Tabs.SequenceEqual(other.Tabs);
+    public bool Equals(Session? other) =>
+        other is not null && ActiveTab == other.ActiveTab && Equals(Explorer, other.Explorer) && Tabs.SequenceEqual(other.Tabs);
 
-    public override int GetHashCode() => HashCode.Combine(ActiveTab, Tabs.Count);
+    public override int GetHashCode() => HashCode.Combine(ActiveTab, Explorer, Tabs.Count);
+}
+
+/// <summary>
+/// The Explorer sidebar's state. Every key is optional and left out of the JSON when null, so each is set only when it
+/// differs from its default.
+/// </summary>
+public sealed record ExplorerSession
+{
+    // Declared in the order of the JSON's sorted keys.
+
+    /// <summary>The expanded folders, relative to <see cref="Folder"/> with "/" separators.</summary>
+    public IReadOnlyList<string>? Expanded { get; init; }
+
+    /// <summary>The open folder's path.</summary>
+    public string? Folder { get; init; }
+
+    /// <summary>Set only when it differs from "shown iff a folder is open".</summary>
+    public bool? Visible { get; init; }
+
+    /// <summary>The sidebar's width in points; null: the default width.</summary>
+    public double? Width { get; init; }
+
+    // A record compares a list by reference.
+    public bool Equals(ExplorerSession? other) =>
+        other is not null && Folder == other.Folder && Visible == other.Visible && Width == other.Width
+        && (Expanded is null ? other.Expanded is null : other.Expanded is not null && Expanded.SequenceEqual(other.Expanded));
+
+    public override int GetHashCode() => HashCode.Combine(Folder, Visible, Width, Expanded?.Count);
 }
 
 /// <summary>

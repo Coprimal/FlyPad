@@ -623,8 +623,11 @@ final class ExplorerModel {
         let movedExpanded = tree.expanded.compactMap { ExplorerPaths.relocated($0, from: from, to: to) }
         self.tree?.expanded = tree.expanded.filter { ExplorerPaths.relocated($0, from: from, to: to) == nil }
             .union(movedExpanded)
-        refresh(Set([Self.parent(from), Self.parent(to)] + movedExpanded)) { [weak self] in self?.select(to) }
-        persist()
+        // Saved once the parents list the new name: `persist` keeps only the expanded folders that are shown.
+        refresh(Set([Self.parent(from), Self.parent(to)] + movedExpanded)) { [weak self] in
+            self?.select(to)
+            self?.persist()
+        }
     }
 
     /// Writes the sidebar's state into the session: each key only when it differs from its default (`visible`: from

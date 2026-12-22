@@ -1,6 +1,7 @@
 // The open tabs: their documents, their text (the host owns it; the page keeps it only while a tab's editor is live), the
 // active tab and the saved session.
 using FlyPad.Core.Bridge;
+using FlyPad.Core.Explorer;
 
 namespace FlyPad.Core.Documents;
 
@@ -76,6 +77,12 @@ public sealed class TabStore : IDisposable
     private readonly HashSet<Guid> _relocating = [];
     /// <summary>Relocating tabs that got an edit meanwhile: their latest text is written once the move is done.</summary>
     private readonly HashSet<Guid> _deferred = [];
+    private ExplorerSession? _explorer;
+    /// <summary>
+    /// The folder being moved or deleted (<see cref="SuspendWatchesAsync"/>): the open files at it or inside it are not
+    /// watched until <see cref="ResumeWatches"/>.
+    /// </summary>
+    private string? _watchesSuspendedUnder;
 
     /// <param name="sessionStore">The data folder's store (session, scratch files, drafts).</param>
     /// <param name="post">Runs an action on the UI thread, after the ones posted before it.</param>
@@ -103,6 +110,26 @@ public sealed class TabStore : IDisposable
     public Document? ActiveDocument => ActiveId is { } id ? Find(id) : null;
 
     public bool CanReopenClosed => _closedTabs.Count > 0;
+
+    /// <summary>
+    /// Preview tabs a new preview is replacing while their editor is flushed (the app's editor model adds and removes
+    /// them): <see cref="TabOrder.PreviewSlot"/> skips them and the session saves them without the preview flag, so there
+    /// is never a second slot or two saved previews. Unrelated to <see cref="BeginReplace"/>: their flushed edit is still
+    /// applied.
+    /// </summary>
+    public HashSet<Guid> PreviewsBeingReplaced { get; } = [];
+
+    /// <summary>The Explorer sidebar's state, saved with the session (set by the Explorer controller). A change saves the session.</summary>
+    public ExplorerSession? Explorer
+    {
+        get => _explorer;
+        set
+        {
+            if (Equals(value, _explorer)) return;
+            _explorer = value;
+            ScheduleSave();
+        }
+    }
 
     /// <summary>The tabs, the active tab, the unsaved set or a tab's state changed.</summary>
     public event Action? Changed;
@@ -164,7 +191,17 @@ public sealed class TabStore : IDisposable
     /// like a restored one (same size limit and reasons, so a file that cannot be read becomes unavailable and gets no
     /// editor). Reading never writes: a write needs a later user edit and a Save.
     /// </summary>
-    public Guid Open(string path, int? index = null)
+    public Guid Open(string path, int? index = null) => OpenFile(path, index, preview: false);
+
+    /// <summary>
+    /// A preview tab for the file (Explorer single click), made active: the open tab for the same file when there is one
+    /// (left as it is), else a new preview tab at the place of <paramref name="inPlaceOf"/> (the preview it replaces, which
+    /// the app's editor model closes after its flush), or at the end. Read like <see cref="Open"/>.
+    /// </summary>
+    public Guid InsertPreview(string path, Guid? inPlaceOf) =>
+        OpenFile(path, inPlaceOf is { } replaced ? IndexOf(replaced) : null, preview: true);
+
+    private Guid OpenFile(string path, int? index, bool preview)
     {
         path = Path.GetFullPath(path);
         if (TabOpeningFile(path, except: Guid.Empty) is { } existing)
@@ -172,7 +209,7 @@ public sealed class TabStore : IDisposable
             Select(existing);
             return existing;
         }
-        var document = new Document { Kind = DocumentKind.File, Path = path, Title = Path.GetFileName(path) };
+        var document = new Document { Kind = DocumentKind.File, Path = path, Title = Path.GetFileName(path), Preview = preview };
         if (EditorKind(document) == EditorTabKind.Markdown) document = document with { Mode = _defaultMarkdownMode() };
         var id = document.Id;
         if (index is { } at) _tabs.Insert(Math.Clamp(at, PinnedCount, _tabs.Count), document);
@@ -210,6 +247,14 @@ public sealed class TabStore : IDisposable
     {
         if (id == ActiveId || Find(id) is null) return;
         ActiveId = id;
+        ScheduleSave();
+    }
+
+    /// <summary>A preview tab becomes a normal one (an edit, a double click, a pin, Save As, a rename).</summary>
+    public void MakePermanent(Guid id)
+    {
+        if (IndexOf(id) is not { } index || !_tabs[index].Preview) return;
+        _tabs[index] = _tabs[index] with { Preview = false };
         ScheduleSave();
     }
 
@@ -290,6 +335,7 @@ public sealed class TabStore : IDisposable
     {
         if (IndexOf(id) is not { } index || _tabs[index].Pinned == pinned) return;
         SetTabs(TabOrder.SettingPinned(_tabs, index, pinned));
+        if (pinned) MakePermanent(id);
         ScheduleSave();
     }
 
@@ -344,7 +390,7 @@ public sealed class TabStore : IDisposable
             _relocating.Remove(id);
             if (ok && IndexOf(id) is { } index && _tabs[index].Path == from)
             {
-                _tabs[index] = _tabs[index] with { Path = to, Title = Path.GetFileName(to) };
+                _tabs[index] = _tabs[index] with { Path = to, Title = Path.GetFileName(to), Preview = false };
                 FitMode(index);
                 WatchFiles();
                 ScheduleSave();
@@ -381,6 +427,7 @@ public sealed class TabStore : IDisposable
                     Title = Path.GetFileName(path),
                     State = new DocumentState.Ok(),
                     CustomTitle = null,
+                    Preview = false,
                 };
                 _untitledNumbers.Remove(id);
                 _unsaved.Remove(id);
@@ -394,6 +441,97 @@ public sealed class TabStore : IDisposable
         });
     }
 
+    /// <summary>
+    /// Rename or move of a file or folder in the Explorer: one move on disk after every write already queued, then every
+    /// real file's tab at <paramref name="from"/> or under it (<see cref="ExplorerPaths.Relocated"/>, also through a
+    /// symlinked folder above it such as "/tmp") follows it, whatever its state. The watches under
+    /// <paramref name="from"/> stop first (a watcher's handle inside a folder blocks its move on Windows) and come back
+    /// after. Their edits wait meanwhile (<see cref="_deferred"/>), as in <see cref="RenameFile"/>, so no write goes to the
+    /// old path. <c>done(false)</c>, with nothing moved, when the target exists, the move fails, one of those tabs is
+    /// already being renamed or saved, or another tab already has one of their new paths (as Save As refuses);
+    /// <c>done(true)</c> without a move for the same path.
+    /// </summary>
+    public void Relocate(string from, string to, Action<bool> done)
+    {
+        if (to == from)
+        {
+            done(true);
+            return;
+        }
+        var windows = OperatingSystem.IsWindows();
+        // Only the parent is resolved: moving a symlink never re-paths the tabs open on its target.
+        var resolvedFrom = ResolvedEntry(from);
+        var moves = new Dictionary<Guid, string>();
+        foreach (var document in _tabs)
+        {
+            if (document is not { Kind: DocumentKind.File, Path: { } path }) continue;
+            if ((ExplorerPaths.Relocated(path, from, to, windows)
+                ?? ExplorerPaths.Relocated(RealPath(path), resolvedFrom, to, windows)) is { } moved)
+                moves[document.Id] = moved;
+        }
+        var targets = moves.Values.SelectMany(path => new[] { path, ResolvedEntry(path) })
+            .ToHashSet(ExplorerPaths.PathComparer(windows));
+        var taken = _tabs.Exists(tab => tab is { Kind: DocumentKind.File, Path: { } path } && !moves.ContainsKey(tab.Id)
+            && (targets.Contains(path) || targets.Contains(ResolvedEntry(path))));
+        if (taken || moves.Keys.Any(_relocating.Contains))
+        {
+            done(false);
+            return;
+        }
+        _relocating.UnionWith(moves.Keys);
+        _ = SuspendWatchesAsync(from).ContinueWith(_ => _post(() => _io.Rename(from, to, ok =>
+        {
+            _relocating.ExceptWith(moves.Keys);
+            if (ok)
+            {
+                foreach (var (id, path) in moves)
+                {
+                    if (IndexOf(id) is not { } index) continue;
+                    _tabs[index] = _tabs[index] with { Path = path, Title = Path.GetFileName(path) };
+                    FitMode(index);
+                }
+                ScheduleSave();
+            }
+            ResumeWatches();
+            foreach (var id in moves.Keys) WriteDeferred(id);
+            done(ok);
+        })), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+    }
+
+    /// <summary>
+    /// After a file or folder was deleted (the Explorer): every real file's tab at <paramref name="under"/> or under it is
+    /// checked again as an external change would be, so a gone file shows missing. Tabs are never closed.
+    /// </summary>
+    public void Recheck(string under)
+    {
+        var windows = OperatingSystem.IsWindows();
+        var resolved = ResolvedEntry(under);
+        var paths = _tabs.Where(tab => tab.Kind == DocumentKind.File).Select(tab => tab.Path).OfType<string>()
+            .Where(path => ExplorerPaths.IsInside(path, under, windows) || ExplorerPaths.IsInside(RealPath(path), resolved, windows))
+            .ToHashSet();
+        foreach (var path in paths) FileChanged(path);
+    }
+
+    /// <summary>
+    /// Stops watching the open files at <paramref name="under"/> or inside it until <see cref="ResumeWatches"/>, and
+    /// completes once their watchers are gone: on Windows a watcher's handle on a folder blocks moving or deleting it. One
+    /// suspension at a time: a new one replaces the last.
+    /// </summary>
+    public Task SuspendWatchesAsync(string under)
+    {
+        _watchesSuspendedUnder = under;
+        // Always rebuilt: an unchanged set may still wait for a rebuild queued before.
+        _watchedPaths = WatchablePaths();
+        return _watcher.WatchAsync(_watchedPaths);
+    }
+
+    /// <summary>Watches every open file again after <see cref="SuspendWatchesAsync"/>.</summary>
+    public void ResumeWatches()
+    {
+        _watchesSuspendedUnder = null;
+        WatchFiles();
+    }
+
     public void SetMode(Guid id, EditorMode mode)
     {
         if (IndexOf(id) is not { } index || _tabs[index].Mode is not { } current || current == mode) return;
@@ -403,9 +541,10 @@ public sealed class TabStore : IDisposable
 
     /// <summary>
     /// After a closed tab's editor was flushed: its untitled file goes to the trash (or is deleted when blank), a real
-    /// file's disk state and draft are dropped. Every write queued before runs first.
+    /// file's disk state and draft are dropped. Every write queued before runs first. <paramref name="remember"/> false (a
+    /// replaced preview) keeps it out of Reopen Closed Tab.
     /// </summary>
-    public void FinishClose(Guid id)
+    public void FinishClose(Guid id, bool remember = true)
     {
         if (!_closing.Remove(id, out var closed)) return;
         var document = closed.Document;
@@ -413,7 +552,7 @@ public sealed class TabStore : IDisposable
         _revs.Remove(id);
         _replacing.Remove(id);
         // An untitled tab without text has nothing to bring back (its file is deleted, not trashed).
-        if (document.Kind != DocumentKind.Scratch || !string.IsNullOrWhiteSpace(text))
+        if (remember && (document.Kind != DocumentKind.Scratch || !string.IsNullOrWhiteSpace(text)))
         {
             _closedTabs.Add(new ClosedTab(document, closed.Index, text));
             if (_closedTabs.Count > ClosedTabLimit) _closedTabs.RemoveAt(0);
@@ -438,7 +577,7 @@ public sealed class TabStore : IDisposable
     /// <summary>
     /// A user edit from the page (<c>changed</c>, a flush, an eviction), then written to disk. Dropped unless its rev is
     /// greater than the last one the host saw or set, so a late push never undoes a newer text, and while a
-    /// <c>replace</c> for the tab is in flight.
+    /// <c>replace</c> for the tab is in flight. An accepted edit makes a preview tab permanent.
     /// </summary>
     public void Apply(EditorEdit edit)
     {
@@ -447,6 +586,7 @@ public sealed class TabStore : IDisposable
         if (document is null || edit.Rev <= Rev(id) || _replacing.ContainsKey(id)) return;
         _texts[id] = edit.Text;
         _revs[id] = edit.Rev;
+        MakePermanent(id);
         Write(document, edit.Text);
     }
 
@@ -613,10 +753,18 @@ public sealed class TabStore : IDisposable
     /// <summary>Queues a save of the current tabs: a later save always holds a later state.</summary>
     private Task EnqueueSave()
     {
-        var session = new Session { Tabs = [.. _tabs], ActiveTab = ActiveId };
+        var session = CurrentSession();
         return _saveTail = _saveTail.ContinueWith(_ => WriteSession(session), CancellationToken.None,
             TaskContinuationOptions.None, TaskScheduler.Default);
     }
+
+    /// <summary>The session to save: a preview being replaced is saved as a normal tab (it is closed or kept as one).</summary>
+    private Session CurrentSession() => new()
+    {
+        Tabs = [.. _tabs.Select(tab => PreviewsBeingReplaced.Contains(tab.Id) ? tab with { Preview = false } : tab)],
+        ActiveTab = ActiveId,
+        Explorer = _explorer,
+    };
 
     private void WriteSession(Session session)
     {
@@ -634,6 +782,7 @@ public sealed class TabStore : IDisposable
     private void Restore()
     {
         var session = _sessionStore.Load();
+        _explorer = session.Explorer;
         foreach (var saved in session.Tabs)
         {
             var document = saved;
@@ -696,10 +845,24 @@ public sealed class TabStore : IDisposable
     /// <summary>Gives the watcher the real files' paths when they changed.</summary>
     private void WatchFiles()
     {
-        var paths = _tabs.Where(tab => tab.Kind == DocumentKind.File).Select(tab => tab.Path).OfType<string>().ToHashSet();
+        var paths = WatchablePaths();
         if (paths.SetEquals(_watchedPaths)) return;
         _watchedPaths = paths;
         _watcher.Watch(paths);
+    }
+
+    /// <summary>The real files' paths, but those at or inside a folder whose watches are suspended.</summary>
+    private HashSet<string> WatchablePaths()
+    {
+        var paths = _tabs.Where(tab => tab.Kind == DocumentKind.File).Select(tab => tab.Path).OfType<string>().ToHashSet();
+        if (_watchesSuspendedUnder is { } under)
+        {
+            var windows = OperatingSystem.IsWindows();
+            var resolved = ResolvedEntry(under);
+            paths.RemoveWhere(path =>
+                ExplorerPaths.IsInside(path, under, windows) || ExplorerPaths.IsInside(RealPath(path), resolved, windows));
+        }
+        return paths;
     }
 
     /// <summary>The watcher saw <paramref name="path"/> change: re-read it on DocumentIO's queue (after its launch or open read) and apply the decision.</summary>
@@ -744,6 +907,60 @@ public sealed class TabStore : IDisposable
     }
 
     private static bool HasEditor(DocumentState state) => state is DocumentState.Ok or DocumentState.Missing;
+
+    /// <summary>
+    /// The file at <paramref name="path"/> with every symlink on the way resolved (a symlinked folder above it such as
+    /// "/tmp" too), for matching a tab to a moved or deleted entry. As much as could be resolved on a failure.
+    /// </summary>
+    private static string RealPath(string path)
+    {
+        var entry = ResolvedEntry(path);
+        try
+        {
+            return File.ResolveLinkTarget(entry, returnFinalTarget: true) is { } target ? ResolvedEntry(target.FullName) : entry;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return entry;
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="path"/> with its folder resolved but its own name kept: a symlink entry stays the link, not its
+    /// target, so only a differently spelled folder above it ("/tmp" and "/private/tmp") matches.
+    /// </summary>
+    private static string ResolvedEntry(string path)
+    {
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or IOException)
+        {
+            return path;
+        }
+        return Path.GetDirectoryName(full) is { } folder ? Path.Combine(ResolvedFolder(folder), Path.GetFileName(full)) : full;
+    }
+
+    /// <summary><paramref name="folder"/> (a full path) with each symlinked folder on the way replaced by its target.</summary>
+    private static string ResolvedFolder(string folder)
+    {
+        var current = Path.GetPathRoot(folder) ?? "";
+        foreach (var name in folder[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var next = Path.Combine(current, name);
+            try
+            {
+                current = Directory.ResolveLinkTarget(next, returnFinalTarget: true)?.FullName ?? next;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                current = next;
+            }
+        }
+        return current;
+    }
 
     /// <summary>The same file through a symlink at the path, for spotting a file that is already open.</summary>
     private static string ResolvedPath(string path)

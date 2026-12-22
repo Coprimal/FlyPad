@@ -73,4 +73,16 @@ public static class TabOrder
         var pinnedCount = tabs.Count(tab => tab.Pinned);
         return pinnedCount + Enumerable.Range(pinnedCount, tabs.Count - pinnedCount).Count(i => midXs[i] < cursorX);
     }
+
+    /// <summary>
+    /// The index of the preview tab a new preview replaces in place: a preview that is not pinned, not in
+    /// <paramref name="unsaved"/> and not in <paramref name="excluding"/> (previews already being replaced). Null when there
+    /// is none (the new preview goes at the end).
+    /// </summary>
+    public static int? PreviewSlot(IReadOnlyList<Document> tabs, IReadOnlySet<Guid> unsaved, IReadOnlySet<Guid> excluding)
+    {
+        for (var i = 0; i < tabs.Count; i++)
+            if (tabs[i].Preview && !tabs[i].Pinned && !unsaved.Contains(tabs[i].Id) && !excluding.Contains(tabs[i].Id)) return i;
+        return null;
+    }
 }

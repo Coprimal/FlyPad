@@ -31,11 +31,17 @@ public sealed class FileWatcher(Action<string> onChange) : IDisposable
     /// folder exists: a folder can only be watched once it exists. The watchers are rebuilt off the caller's thread (a
     /// slow network folder never blocks the UI), in call order.
     /// </summary>
-    public void Watch(IReadOnlyCollection<string> paths)
+    public void Watch(IReadOnlyCollection<string> paths) => _ = WatchAsync(paths);
+
+    /// <summary>
+    /// <see cref="Watch"/>, completing once the old watchers are disposed and the new ones built (after every rebuild
+    /// asked before it), so the caller can move a folder no watcher holds any more.
+    /// </summary>
+    public Task WatchAsync(IReadOnlyCollection<string> paths)
     {
         var copy = paths.ToList();
         lock (_gate)
-            _tail = _tail.ContinueWith(_ => Rebuild(copy), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            return _tail = _tail.ContinueWith(_ => Rebuild(copy), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
     }
 
     private void Rebuild(List<string> paths)

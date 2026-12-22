@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FlyPad.Core.Bridge;
 
 namespace FlyPad.Core.Tests;
@@ -83,6 +84,94 @@ public sealed class SessionStoreTests : IDisposable
     }
 
     [Fact]
+    public void SessionWithoutPreviewOrExplorerStillLoads()
+    {
+        var id = Guid.NewGuid();
+        var store = new SessionStore(_base);
+        Directory.CreateDirectory(_base);
+        File.WriteAllText(store.SessionPath, $$"""
+            {"activeTab": "{{id.ToString().ToUpperInvariant()}}",
+             "tabs": [{"id": "{{id.ToString().ToUpperInvariant()}}", "kind": "file", "path": "/tmp/a.md"}]}
+            """);
+
+        var session = store.Load();
+        Assert.Null(session.Explorer);
+        Assert.Equal([false], session.Tabs.Select(tab => tab.Preview));
+        Assert.Equal(id, session.ActiveTab);
+    }
+
+    [Fact]
+    public void PreviewAndExplorerRoundTripAndAreLeftOutWhenDefault()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "r");
+        var preview = new Document { Kind = DocumentKind.File, Path = Path.Combine(folder, "a.md"), Preview = true };
+        var explorer = new ExplorerSession { Folder = folder, Expanded = ["src", "src/lib"], Visible = false, Width = 240 };
+        var session = new Session { Tabs = [preview], ActiveTab = preview.Id, Explorer = explorer };
+
+        var store = new SessionStore(_base);
+        store.Save(session);
+        Assert.Equal(session, store.Load());
+
+        store.Save(new Session { Tabs = [new Document { Kind = DocumentKind.File, Path = Path.Combine(folder, "b.md") }] });
+        using (var plain = JsonDocument.Parse(File.ReadAllText(store.SessionPath)))
+        {
+            Assert.False(plain.RootElement.TryGetProperty("explorer", out _));
+            Assert.False(plain.RootElement.GetProperty("tabs")[0].TryGetProperty("preview", out _));
+        }
+
+        // An explorer with only a width keeps the other keys out too.
+        store.Save(session with { Explorer = new ExplorerSession { Width = 180 } });
+        using var saved = JsonDocument.Parse(File.ReadAllText(store.SessionPath));
+        Assert.Equal(["width"], saved.RootElement.GetProperty("explorer").EnumerateObject().Select(key => key.Name));
+    }
+
+    [Fact]
+    public void ExplorerSessionMatchesTheMacOSShape()
+    {
+        var id = Guid.NewGuid();
+        var upperId = id.ToString().ToUpperInvariant();
+        // As the macOS app writes it: JSONEncoder with [.prettyPrinted, .sortedKeys], slashes escaped.
+        var macOS = $$"""
+            {
+              "activeTab" : "{{upperId}}",
+              "explorer" : {
+                "expanded" : [
+                  "src",
+                  "src\/lib"
+                ],
+                "folder" : "\/tmp\/r",
+                "visible" : false,
+                "width" : 240
+              },
+              "tabs" : [
+                {
+                  "id" : "{{upperId}}",
+                  "kind" : "file",
+                  "path" : "\/tmp\/r\/a.md",
+                  "preview" : true
+                }
+              ]
+            }
+            """;
+        var store = new SessionStore(_base);
+        Directory.CreateDirectory(_base);
+        File.WriteAllText(store.SessionPath, macOS);
+
+        var session = store.Load();
+        var expected = new Session
+        {
+            Tabs = [new Document { Id = id, Kind = DocumentKind.File, Path = "/tmp/r/a.md", Preview = true }],
+            ActiveTab = id,
+            Explorer = new ExplorerSession { Folder = "/tmp/r", Expanded = ["src", "src/lib"], Visible = false, Width = 240 },
+        };
+        Assert.Equal(expected, session);
+
+        // Written back: the same keys in the same order, with the same values.
+        store.Save(session);
+        Assert.Equal(Shape(macOS), Shape(File.ReadAllText(store.SessionPath)));
+    }
+
+    [Fact]
     public void DraftRoundTripAndDelete()
     {
         var store = new SessionStore(_base);
@@ -95,4 +184,19 @@ public sealed class SessionStoreTests : IDisposable
         store.DeleteDraft(id);
         Assert.Null(store.ReadDraft(id));
     }
+
+    /// <summary>The JSON's structure: keys in file order and values, whatever the spacing and escaping.</summary>
+    private static string Shape(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return Shape(document.RootElement);
+    }
+
+    private static string Shape(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Object => "{" + string.Join(",", element.EnumerateObject().Select(p => $"{p.Name}:{Shape(p.Value)}")) + "}",
+        JsonValueKind.Array => "[" + string.Join(",", element.EnumerateArray().Select(Shape)) + "]",
+        JsonValueKind.String => JsonSerializer.Serialize(element.GetString()),
+        _ => element.GetRawText(),
+    };
 }

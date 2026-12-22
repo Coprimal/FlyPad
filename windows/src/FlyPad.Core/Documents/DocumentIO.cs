@@ -387,11 +387,16 @@ public sealed class DocumentIO(SessionStore store, Action<Action> post, Action<s
         Enqueue(() => Try(() => HeldFile.Retry(() => store.WriteDraft(text, id), move: true)));
 
     /// <summary>
-    /// Renames a real file's tab on disk (Rename), after every write already queued. Never replaces a file: a target that
-    /// exists already fails. The baseline stays (same bytes). <c>done(true)</c> on the UI thread once renamed.
+    /// Renames a real file's tab on disk (Rename), or moves a file or folder (the Explorer), after every write already
+    /// queued. Never replaces anything: a target that exists already fails. The baseline stays (same bytes).
+    /// <c>done(true)</c> on the UI thread once renamed.
     /// </summary>
     public void Rename(string from, string to, Action<bool> done) =>
-        Enqueue(() => Report(Try(() => HeldFile.Retry(() => File.Move(from, to, overwrite: false), move: true)), done));
+        Enqueue(() => Report(Try(() => HeldFile.Retry(() =>
+        {
+            if (Directory.Exists(from)) Directory.Move(from, to);
+            else File.Move(from, to, overwrite: false);
+        }, move: true)), done));
 
     /// <summary>
     /// Writes a tab's text to <paramref name="path"/> (Save of an untitled tab, Save As), after every write already
