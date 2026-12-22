@@ -1,7 +1,8 @@
 // The Explorer sidebar's state and actions: the open folder's tree, the selection, the inline name field, the filter,
-// FlyPad's own clipboard, and the sidebar's visibility and width. The app's view draws it and calls its actions; opening,
-// renaming and moving go through the app's editor model (the delegates).
+// FlyPad's own clipboard, and the sidebar's visibility, width and view (Explorer or Search). The app's view draws it and
+// calls its actions; opening, renaming and moving go through the app's editor model (the delegates).
 using FlyPad.Core.Documents;
+using FlyPad.Core.Search;
 
 namespace FlyPad.Core.Explorer;
 
@@ -63,6 +64,9 @@ public sealed class ExplorerController : IDisposable
     /// <summary>FlyPad's own clipboard (Copy / Cut in the tree); the system clipboard is left alone.</summary>
     public sealed record ClipboardEntry(string Path, bool IsCut);
 
+    /// <summary>What the sidebar shows under its switcher: the folder's tree or the search.</summary>
+    public enum SidebarView { Explorer, Search }
+
     private static readonly bool Windows = OperatingSystem.IsWindows();
 
     private readonly TabStore _store;
@@ -79,6 +83,7 @@ public sealed class ExplorerController : IDisposable
     private HashSet<string> _watchedFolders = new(ExplorerPaths.PathComparer(Windows));
     private string? _selection;
     private string _filter = "";
+    private SidebarView _view = SidebarView.Explorer;
     /// <summary>Bumped at every Open and Close: a listing or completion from an earlier folder is dropped.</summary>
     private int _generation;
     /// <summary>
@@ -164,6 +169,26 @@ public sealed class ExplorerController : IDisposable
     /// <summary>The sidebar's width while shown, in points.</summary>
     public double Width { get; private set; }
 
+    /// <summary>
+    /// The sidebar's view; in memory only (not saved). The search runs again whenever its view shows (switched to, or the
+    /// sidebar shown on it).
+    /// </summary>
+    public SidebarView View
+    {
+        get => _view;
+        set
+        {
+            if (_view == value) return;
+            var wasShown = SearchShown;
+            _view = value;
+            NotifyChanged();
+            if (!wasShown && SearchShown) Search?.Refresh();
+        }
+    }
+
+    /// <summary>The sidebar search in the open folder, once the app created it (it attaches itself); cleared when the folder closes or changes.</summary>
+    public SearchController? Search { get; internal set; }
+
     /// <summary>Folders whose listing has taken longer than <see cref="SpinnerDelay"/> so far (their row shows a spinner).</summary>
     public IReadOnlySet<string> Loading => _loading;
 
@@ -188,7 +213,9 @@ public sealed class ExplorerController : IDisposable
     public void OpenFolder(string path)
     {
         var folder = Normalized(path);
-        if (!Same(folder, Root))
+        var wasShown = SearchShown;
+        var changed = !Same(folder, Root);
+        if (changed)
         {
             Reset();
             Start(folder, []);
@@ -196,6 +223,8 @@ public sealed class ExplorerController : IDisposable
         SetVisible(true);
         Persist();
         NotifyChanged();
+        // A Search view that was showing searches the new folder (one that shows now ran in SetVisible).
+        if (changed && wasShown) Search?.Refresh();
     }
 
     /// <summary>Close Folder: the watchers stop, the folder and its expanded folders leave the session, the sidebar hides.</summary>
@@ -207,8 +236,23 @@ public sealed class ExplorerController : IDisposable
         NotifyChanged();
     }
 
-    /// <summary>Ctrl+Shift+E: with no folder open, showing it shows the empty state.</summary>
-    public void ToggleSidebar() => SetVisible(!Visible);
+    /// <summary>
+    /// Ctrl+Shift+E: shown on Search, it switches to the Explorer; else it shows or hides the sidebar (with no folder open,
+    /// showing it shows the empty state).
+    /// </summary>
+    public void ToggleSidebar()
+    {
+        if (Visible && _view == SidebarView.Search) View = SidebarView.Explorer;
+        else SetVisible(!Visible);
+    }
+
+    /// <summary>Ctrl+Shift+F (and the switcher): the sidebar shows on Search and its query field takes the keyboard.</summary>
+    public void ShowSearch()
+    {
+        View = SidebarView.Search;
+        SetVisible(true);
+        Search?.RequestQueryFocus();
+    }
 
     /// <summary>The divider drag, live: the panel frame is left alone.</summary>
     public void SetWidth(double value)
@@ -548,6 +592,7 @@ public sealed class ExplorerController : IDisposable
     {
         _generation++;
         _watcher.Dispose();
+        Search?.Cancel();
     }
 
     // Helpers
@@ -555,11 +600,16 @@ public sealed class ExplorerController : IDisposable
     private void SetVisible(bool value)
     {
         if (value == Visible) return;
+        var wasShown = SearchShown;
         Visible = value;
         Persist();
         NotifyChanged();
         SidebarChanged?.Invoke();
+        if (!wasShown && SearchShown) Search?.Refresh();
     }
+
+    /// <summary>The sidebar shows the Search view.</summary>
+    private bool SearchShown => Visible && _view == SidebarView.Search;
 
     /// <summary>
     /// Opens <paramref name="folder"/> as the root with <paramref name="expanded"/> (absolute) folders expanded: the root and
@@ -600,6 +650,7 @@ public sealed class ExplorerController : IDisposable
         _revealing = null;
         ScrollTarget = null;
         WatchLoaded();
+        Search?.Clear();
     }
 
     /// <summary>Lists <paramref name="folders"/> again, shallowest first. <paramref name="then"/> runs after the last one.</summary>

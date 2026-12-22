@@ -189,7 +189,7 @@ public sealed class FileTree
     }
 
     /// <summary>Folders first, then names in natural order; names equal in it go in ordinal order.</summary>
-    private static int InOrder(Entry a, Entry b)
+    internal static int InOrder(Entry a, Entry b)
     {
         if (a.IsDirectory != b.IsDirectory) return a.IsDirectory ? -1 : 1;
         var order = CompareNames(a.Name, b.Name);

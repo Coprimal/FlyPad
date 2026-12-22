@@ -80,6 +80,7 @@ public class EditorBridgeTests
         bridge.Receive("""{"type":"key","key":"s","ctrl":true,"shift":false,"alt":false}""");
         bridge.Receive("""{"type":"key","key":"e","ctrl":true,"shift":true,"alt":false}""");
         bridge.Receive("""{"type":"key","key":"o","ctrl":true,"shift":true,"alt":false}""");
+        bridge.Receive("""{"type":"key","key":"f","ctrl":true,"shift":true,"alt":false}""");
         // Not a forwarded shortcut, a disallowed modifier, a non-boolean modifier: page script is untrusted.
         bridge.Receive("""{"type":"key","key":"q","ctrl":true,"shift":false,"alt":false}""");
         bridge.Receive("""{"type":"key","key":"t","ctrl":true,"shift":false,"alt":true}""");
@@ -89,10 +90,13 @@ public class EditorBridgeTests
         bridge.Receive("""{"type":"key","key":"e","ctrl":true,"shift":false,"alt":false}""");
         bridge.Receive("""{"type":"key","key":"o","ctrl":true,"shift":true,"alt":true}""");
         bridge.Receive("""{"type":"key","key":"e","ctrl":false,"shift":true,"alt":false}""");
+        // Ctrl+F is the page's find; Ctrl+Shift+F (search) only with exactly Ctrl+Shift.
+        bridge.Receive("""{"type":"key","key":"f","ctrl":true,"shift":false,"alt":false}""");
+        bridge.Receive("""{"type":"key","key":"f","ctrl":true,"shift":true,"alt":true}""");
 
         Assert.Equal(
             [new EditorKey("tab", true, false, false), new EditorKey("z", false, false, true), new EditorKey("s", true, false, false),
-             new EditorKey("e", true, true, false), new EditorKey("o", true, true, false)],
+             new EditorKey("e", true, true, false), new EditorKey("o", true, true, false), new EditorKey("f", true, true, false)],
             keys);
     }
 

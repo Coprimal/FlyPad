@@ -29,6 +29,7 @@ public static class WebKitCall
     private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
     {
         "open", "activate", "replace", "setMode", "setWrap", "setTheme", "flush", "close", "focus", "headings", "scrollToHeading",
+        "revealMatch",
     };
 
     // The page messages the host takes. "__reply" is not one: replies are made here, never read from the page, so the

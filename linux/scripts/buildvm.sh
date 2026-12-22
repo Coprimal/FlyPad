@@ -245,7 +245,7 @@ do_sync() {
     name="${p##*/}"
     [[ /$p =~ /(bin|obj|node_modules)/ || $name == .env || $name == .env.* ]] && continue
     case "$p" in
-      linux/* | App/EditorWeb/* | assets/logo_256.png | LICENSE | windows/*.props | windows/global.json) ;;
+      linux/* | App/EditorWeb/* | assets/logo_256.png | assets/file-icons/* | LICENSE | windows/*.props | windows/global.json) ;;
       windows/src/FlyPad.Core/* | windows/tests/FlyPad.Core.Tests/*) ;;
       *) continue ;;
     esac

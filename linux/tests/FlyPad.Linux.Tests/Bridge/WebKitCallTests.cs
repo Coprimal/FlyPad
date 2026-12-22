@@ -137,6 +137,7 @@ public class WebKitCallTests
     [InlineData("focus")]
     [InlineData("headings")]
     [InlineData("scrollToHeading")]
+    [InlineData("revealMatch")]
     public void EveryDocumentedFunctionIsAllowed(string name) => Assert.True(WebKitCall.IsAllowed(name, debug: false));
 
     [Fact]
