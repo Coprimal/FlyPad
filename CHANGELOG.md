@@ -5,9 +5,11 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 ## [Unreleased]
 
 ### Added
-- Open Folder (⇧⌘O): a whole folder opens in an Explorer sidebar on the left, as in VS Code. ⇧⌘E shows or hides the sidebar; the panel grows by its width and its divider can be dragged.
+- Open Folder (⇧⌘O): a whole folder opens in an Explorer sidebar on the left, as in VS Code. ⇧⌘E shows or hides the sidebar; the sidebar takes its width from the editor, the panel keeps its size, and its divider can be dragged.
 - Preview tabs: a single click on a file opens it in an italic preview tab that the next single click replaces. A double click, the first edit, pinning, Save As, a rename or a move keeps it.
 - File operations in the sidebar: New File, New Folder, inline rename, Delete (to the Trash), drag-and-drop move, Copy, Cut and Paste, Copy Path, Copy Relative Path and Reveal in Finder. Typing filters the tree, and it refreshes when files change on disk.
+- Colored file-type icons in the sidebar, from the Material Icon Theme.
+- Search in the open folder (⇧⌘F), as in VS Code: Match Case, Whole Word and regular expressions, files to include and exclude, and "Use Exclude Settings and Ignore Files" (.gitignore files, node_modules and version-control folders such as .git). Results are grouped by file and update as you type; a click opens the file as a preview at the match, a double click keeps the tab.
 
 ## [0.3.2] - 2026-12-21
 

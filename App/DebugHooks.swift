@@ -33,11 +33,20 @@ enum DebugOptions {
 /// once. `settings` opens (or activates) the Settings tab and shows the panel, with no wait. `fakeUpdate <version>`
 /// and `clearUpdate` set and clear `Updater.availableUpdateVersion` (menu bar badge, panel Update button). Explorer:
 /// `openFolder <path>` (spaces kept) and `closeFolder` act at once (the listing goes on after done); `sidebar
-/// <on|off|toggle>` goes through `ExplorerModel.toggleSidebar`; `treeClick <relpath>` and `treeDoubleClick <relpath>`
+/// <on|off|toggle>` goes through `ExplorerModel.toggleSidebar` (`toggle` is ⇧⌘E; `off` first switches to the Explorer
+/// view, so it always hides); `treeClick <relpath>` and `treeDoubleClick <relpath>`
 /// (relative to the open root) wait up to 5 s per level for the row, expanding the folders above it, log
 /// `debug treeClick path=…` right before the model's own click (and double click), then wait for `ready` like `open`;
-/// `explorerState` logs one `debug explorerState …` line. After a batch, `com.math2it.flypad.debug.done` is posted
-/// with `batch` and `timeouts`.
+/// `explorerState` logs one `debug explorerState …` line. Search (on `SearchModel`, shown or not): `search
+/// <field>=<value>…` sets fields (`query`, `include`, `exclude`: text; `case`, `word`, `regex`, `ignore`: on|off),
+/// others keep their value; a word that is not `<field>=` continues the previous value after one space (so a query
+/// may hold spaces and "="); then it waits up to 5 s until the run (debounce included) is done. `searchState` logs one
+/// `debug searchState …` line (fields, files, matches, limited, running, error, the first 10 rows); `searchClick <row>`
+/// and `searchDoubleClick <row>` (0-based index in the flattened rows, as `searchState` numbers them) log `debug
+/// searchClick row=…` right before the model's own click (and double click), wait for `ready` like `open`, then for
+/// the match's reveal (up to 5 s). `focusState` logs one `debug focusState …` line (the first responder, the query
+/// field's focus, the field editor's selection). `panelFrame` logs the panel window's frame. After a batch,
+/// `com.math2it.flypad.debug.done` is posted with `batch` and `timeouts`.
 @MainActor
 final class DebugHooks: NSObject {
     static let commandName = Notification.Name("com.math2it.flypad.debug")
@@ -176,6 +185,7 @@ final class DebugHooks: NSObject {
                     break
                 }
                 // Through the model's own toggle, so the sidebar's visibility is saved.
+                if argument == "off" { explorer.view = .explorer }
                 if argument == "toggle" || explorer.visible != (argument == "on") { explorer.toggleSidebar() }
             case "treeClick", "treeDoubleClick":
                 guard let explorer = panel?.editor.explorer, let row = await treeRow(argument, in: explorer) else {
@@ -191,6 +201,54 @@ final class DebugHooks: NSObject {
                 if !ready { timeouts += 1 }
             case "explorerState":
                 logExplorerState()
+            case "search":
+                guard let search = panel?.editor.explorer.search, setSearchFields(argument, in: search) else {
+                    Log.panel.notice("debug error search fields=\(argument, privacy: .public)")
+                    break
+                }
+                if await !waitUntil({ !search.running }) {
+                    Log.panel.notice("debug timeout search")
+                    timeouts += 1
+                }
+            case "searchState":
+                logSearchState()
+            case "focusState":
+                logFocusState()
+            case "searchClick", "searchDoubleClick":
+                guard let editor = panel?.editor, let index = Int(argument),
+                      editor.explorer.search.rows.indices.contains(index) else {
+                    Log.panel.notice("debug error \(name, privacy: .public) row=\(argument, privacy: .public)")
+                    break
+                }
+                let search = editor.explorer.search
+                let row = search.rows[index]
+                // Logged right before the click: the start of click → placeholder → content.
+                Log.panel.notice("debug \(name, privacy: .public) row=\(index, privacy: .public)")
+                // As the view's gestures: the single tap always acts, the double tap adds to it.
+                search.click(row)
+                if name == "searchDoubleClick" { search.doubleClick(row) }
+                var ready = await awaitReady(name)
+                if ready, let reveal = editor.revealTask {
+                    ready = await withTaskGroup(of: Bool.self) { group in
+                        group.addTask { await reveal.value; return true }
+                        group.addTask {
+                            try? await Task.sleep(for: Self.readyTimeout)
+                            return false
+                        }
+                        let first = await group.next() ?? false
+                        // A reveal still waiting for its tab ends on cancel (the group waits for it).
+                        if !first { reveal.cancel() }
+                        group.cancelAll()
+                        return first
+                    }
+                    if !ready { Log.panel.notice("debug timeout \(name, privacy: .public) reveal") }
+                }
+                if !ready { timeouts += 1 }
+            case "panelFrame":
+                let window = panel?.editor.host.container.window
+                let frame = window.map { NSStringFromRect($0.frame) } ?? "-"
+                Log.panel.notice(
+                    "debug panelFrame frame=\(frame, privacy: .public) visible=\(window?.isVisible ?? false, privacy: .public)")
             default:
                 Log.panel.notice("debug unsupported \(name, privacy: .public)")
             }
@@ -252,6 +310,97 @@ final class DebugHooks: NSObject {
             visible=\(explorer.visible, privacy: .public) width=\(Double(explorer.width), privacy: .public) \
             activeTabId=\(active, privacy: .public) previewTabIds=[\(previews, privacy: .public)]
             """)
+    }
+
+    /// `search`'s argument: `<field>=<value>` words, a word that is not one continuing the previous value. False (and
+    /// nothing set) when it starts with no field, or gives a flag a value other than on|off.
+    private func setSearchFields(_ argument: String, in search: SearchModel) -> Bool {
+        let texts = ["query", "include", "exclude"]
+        let flags = ["case", "word", "regex", "ignore"]
+        var fields: [(name: String, value: String)] = []
+        for word in argument.split(separator: " ", omittingEmptySubsequences: false).map(String.init) {
+            let name = word.firstIndex(of: "=").map { String(word[..<$0]) }
+            if let name, texts.contains(name) || flags.contains(name) {
+                fields.append((name, String(word.dropFirst(name.count + 1))))
+            } else if !fields.isEmpty {
+                fields[fields.count - 1].value += " " + word
+            } else {
+                return false
+            }
+        }
+        guard !fields.isEmpty, fields.allSatisfy({ texts.contains($0.name) || ["on", "off"].contains($0.value) })
+        else { return false }
+        for (name, value) in fields {
+            switch name {
+            case "query": search.query = value
+            case "include": search.include = value
+            case "exclude": search.exclude = value
+            case "case": search.matchCase = value == "on"
+            case "word": search.wholeWord = value == "on"
+            case "regex": search.regex = value == "on"
+            default: search.useIgnore = value == "on"
+            }
+        }
+        return true
+    }
+
+    /// One line: the sidebar's view, the fields, the totals, the state and the first 10 rows
+    /// (`<index>:file:<relpath>:<count>` or `<index>:match:<relpath>:<line>:<from>-<to>`, the selected one marked "*").
+    private func logSearchState() {
+        guard let explorer = panel?.editor.explorer else {
+            Log.panel.notice("debug error searchState no panel")
+            return
+        }
+        let search = explorer.search
+        let allRows = search.rows
+        let first = allRows.prefix(10).enumerated().map { index, row in
+            let mark = row.id == search.selection ? "*" : ""
+            switch row {
+            case .file(let file):
+                return "\(mark)\(index):file:\(file.relativePath):\(file.matches.count)"
+            case .match(let file, let match):
+                let found = file.matches[match]
+                return "\(mark)\(index):match:\(file.relativePath):\(found.line):\(found.from)-\(found.to)"
+            }
+        }.joined(separator: ",")
+        let view = explorer.view == .search ? "search" : "explorer"
+        Log.panel.notice("""
+            debug searchState view=\(view, privacy: .public) visible=\(explorer.visible, privacy: .public) \
+            query=\(search.query, privacy: .public) case=\(search.matchCase, privacy: .public) \
+            word=\(search.wholeWord, privacy: .public) regex=\(search.regex, privacy: .public) \
+            include=\(search.include, privacy: .public) exclude=\(search.exclude, privacy: .public) \
+            ignore=\(search.useIgnore, privacy: .public) files=\(search.results.count, privacy: .public) \
+            matches=\(search.matchCount, privacy: .public) limited=\(search.limited, privacy: .public) \
+            running=\(search.running, privacy: .public) error=\(search.error ?? "-", privacy: .public) \
+            rows=\(allRows.count, privacy: .public) first=[\(first, privacy: .public)]
+            """)
+    }
+
+    /// One line: the panel window's first responder (its class), whether it is a field editor, whether the query field
+    /// has SwiftUI's focus, and the field editor's selected range (`<from>-<to>` in UTF-16 units, else "-").
+    private func logFocusState() {
+        guard let editor = panel?.editor else {
+            Log.panel.notice("debug error focusState no panel")
+            return
+        }
+        let responder = editor.host.container.window?.firstResponder
+        let fieldEditor = (responder as? NSTextView)?.isFieldEditor == true ? responder as? NSTextView : nil
+        let selected = fieldEditor.map { "\($0.selectedRange().location)-\(NSMaxRange($0.selectedRange()))" } ?? "-"
+        let name = responder.map { String(describing: type(of: $0)) } ?? "nil"
+        Log.panel.notice("""
+            debug focusState responder=\(name, privacy: .public) fieldEditor=\(fieldEditor != nil, privacy: .public) \
+            queryFocused=\(editor.explorer.search.queryHasFocus, privacy: .public) selected=\(selected, privacy: .public)
+            """)
+    }
+
+    /// Polls every 20 ms, up to `readyTimeout`, until `condition` holds. False when it never did.
+    private func waitUntil(_ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + Self.readyTimeout
+        while !condition() {
+            guard ContinuousClock.now < deadline, !Task.isCancelled else { return false }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return true
     }
 
     /// True when the target tab got ready within `readyTimeout`; logs `debug timeout <command>` otherwise.

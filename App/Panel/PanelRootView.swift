@@ -58,6 +58,8 @@ final class PanelEditorModel {
     @ObservationIgnored private var switchStartedAt: ContinuousClock.Instant?
     @ObservationIgnored private var placeholderShownAt: ContinuousClock.Instant?
     @ObservationIgnored private var readyWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    /// The latest search match being revealed (a newer one cancels it); Debug's `searchClick` waits for it.
+    @ObservationIgnored private(set) var revealTask: Task<Void, Never>?
     /// The last queued host step; the next one starts after it.
     @ObservationIgnored private var tail: Task<Void, Never>?
     /// The tab shortcuts while the panel is shown.
@@ -192,6 +194,33 @@ final class PanelEditorModel {
     /// An Explorer double click: the file's tab (opened as `openPreview` does), made permanent.
     func openPermanent(_ url: URL, focus: Bool) {
         store.makePermanent(openPreview(url, focus: focus))
+    }
+
+    /// A search result: a single click (`permanent` false) opens the file as the preview tab with the keyboard kept in
+    /// the results; a double click or Enter opens it as a permanent tab with the keyboard in the editor. The tab and its
+    /// placeholder show in this frame; the match is selected once the tab is ready (`revealWhenReady`).
+    func openMatch(_ url: URL, _ match: TextSearch.LineMatch, permanent: Bool) {
+        let id: UUID
+        if permanent {
+            id = openPreview(url, focus: true)
+            store.makePermanent(id)
+        } else {
+            id = openPreview(url, focus: false)
+        }
+        revealWhenReady(id, match, focus: permanent)
+    }
+
+    /// Once the tab is ready (now when it already shows its content), the page selects the match and scrolls to it;
+    /// nothing when another tab became active meanwhile or the tab got no editor. The latest call wins.
+    private func revealWhenReady(_ id: UUID, _ match: TextSearch.LineMatch, focus: Bool) {
+        revealTask?.cancel()
+        revealTask = Task { [self] in
+            await waitUntilReady()
+            guard !Task.isCancelled, store.activeId == id, isContentReady else { return }
+            let revealed = await host.revealMatch(id: id, line: match.line, from: match.from, to: match.to, focus: focus)
+            Log.panel.notice(
+                "search reveal tabId=\(id.uuidString, privacy: .public) line=\(match.line, privacy: .public) from=\(match.from, privacy: .public) to=\(match.to, privacy: .public) focus=\(focus, privacy: .public) ok=\(revealed, privacy: .public)")
+        }
     }
 
     /// Rename or move of a file or folder in the Explorer (`TabStore.relocate`). On success each re-pathed tab's
@@ -939,8 +968,9 @@ final class PanelEditorModel {
     // MARK: Shortcuts
 
     /// ⌘T, ⌘W, ⌘S, ⌘1-⌘9, ⌃Tab and ⌃⇧Tab while the panel is key. A local monitor sees them before the web view, so the
-    /// page can never take them, and ⌘W never reaches the panel window. Also ⇧⌘E (sidebar) and ⇧⌘O (Open Folder…), and,
-    /// while the Explorer tree has the keyboard, ⌘C, ⌘X and ⌘V before the Edit menu takes them, and ⌘⌫ (delete).
+    /// page can never take them, and ⌘W never reaches the panel window. Also ⇧⌘E (sidebar), ⇧⌘F (Search) and ⇧⌘O
+    /// (Open Folder…), and, while the Explorer tree has the keyboard, ⌘C, ⌘X and ⌘V before the Edit menu takes them,
+    /// and ⌘⌫ (delete).
     private func addKeyMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -1002,6 +1032,7 @@ final class PanelEditorModel {
             switch key.character {
             case "t": reopenClosedTab()
             case "e": explorer.toggleSidebar()
+            case "f": explorer.showSearch()
             case "o": chooseFolder()
             default: return false
             }

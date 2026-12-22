@@ -25,6 +25,7 @@ A floating scratchpad for code and Markdown, always one click away on macOS, Win
 - Find and replace with Cmd+F (Ctrl+F on Windows and Linux): match case, whole word and regular expressions, as in VS Code.
 - Tabs, one file per tab. Drop files on the panel to open them.
 - Open a folder in a VS Code-style Explorer sidebar with preview tabs and file operations: Shift+Cmd+O opens a folder and Shift+Cmd+E shows or hides the sidebar (Ctrl+Shift+O and Ctrl+Shift+E on Windows and Linux).
+- Colored file-type icons, and Search in the open folder as in VS Code with Shift+Cmd+F (Ctrl+Shift+F on Windows and Linux).
 - Untitled tabs are saved on their own and survive quitting and restarts.
 - Open files reload when another app changes them.
 

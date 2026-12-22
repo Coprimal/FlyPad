@@ -1,5 +1,6 @@
-// The Explorer sidebar: a header (the folder's name and its actions), the folder's tree (rows, the inline name
-// field, the filter), or an Open Folder button when no folder is open. It draws `ExplorerModel` and calls its actions.
+// The Explorer sidebar: the Explorer | Search switcher, then either a header (the folder's name and its actions) over
+// the folder's tree (rows, the inline name field, the filter) or an Open Folder button when no folder is open, or the
+// Search view. It draws `ExplorerModel` and calls its actions.
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -21,18 +22,46 @@ struct ExplorerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            switcher
                 .background(Palette.toolbarFill)
             Rectangle()
                 .fill(Palette.surfaceBorder)
                 .frame(height: 1)
-            if let root = explorer.root {
-                tree(root)
+            if explorer.view == .search {
+                SearchView(model: model)
             } else {
-                emptyState
+                header
+                Rectangle()
+                    .fill(Palette.surfaceBorder)
+                    .frame(height: 1)
+                if let root = explorer.root {
+                    tree(root)
+                } else {
+                    emptyState
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    // MARK: Switcher
+
+    /// Explorer | Search, the same height as the toolbar.
+    private var switcher: some View {
+        HStack(spacing: 2) {
+            ToolbarToggle(systemImage: "doc.on.doc", help: "Explorer (⇧⌘E)", isOn: explorer.view == .explorer,
+                          shortcut: nil) {
+                explorer.view = .explorer
+            }
+            ToolbarToggle(systemImage: "magnifyingglass", help: "Search (⇧⌘F)", isOn: explorer.view == .search,
+                          shortcut: nil) {
+                explorer.showSearch()
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .frame(minHeight: 34)
     }
 
     // MARK: Header

@@ -1,6 +1,6 @@
 // The Explorer sidebar's state and actions: the open folder's tree, the selection, the inline name field, the filter,
-// FlyPad's own clipboard, and the sidebar's visibility and width. The view draws it and calls its actions; opening,
-// renaming and moving go through `PanelEditorModel`.
+// FlyPad's own clipboard, and the sidebar's visibility, width and view (Explorer or Search). The view draws it and
+// calls its actions; opening, renaming and moving go through `PanelEditorModel`.
 import AppKit
 import Observation
 import os
@@ -40,6 +40,11 @@ final class ExplorerModel {
         var isCut: Bool
     }
 
+    /// What the sidebar shows under its switcher: the folder's tree or the search.
+    enum SidebarView {
+        case explorer, search
+    }
+
     /// The open folder; nil: the sidebar shows its empty state (Open Folder button).
     private(set) var root: String?
     private(set) var tree: FileTree?
@@ -52,6 +57,10 @@ final class ExplorerModel {
     private(set) var visible: Bool
     /// The sidebar's width while shown.
     private(set) var width: CGFloat
+    /// The sidebar's view; in memory only (not saved).
+    var view = SidebarView.explorer
+    /// The sidebar search in the open folder; cleared when the folder closes or changes.
+    let search = SearchModel()
     /// Folders whose listing has taken longer than `spinnerDelay` so far (their row shows a spinner).
     private(set) var loading: Set<String> = []
     /// A row the view scrolls into view (reveal, keyboard moves); the view sets it back to nil once scrolled.
@@ -80,6 +89,7 @@ final class ExplorerModel {
         let session = store.explorer
         width = Self.clamped(session?.width.map { CGFloat($0) } ?? Self.defaultWidth)
         visible = session?.visible ?? (session?.folder != nil)
+        search.explorer = self
         if let folder = session?.folder {
             let root = Self.normalized(folder)
             Log.panel.notice("explorer restore folder=\(root, privacy: .public)")
@@ -109,9 +119,21 @@ final class ExplorerModel {
         persist()
     }
 
-    /// ⇧⌘E: with no folder open, showing it shows the empty state.
+    /// ⇧⌘E: shown on Search, it switches to the Explorer; else it shows or hides the sidebar (with no folder open,
+    /// showing it shows the empty state).
     func toggleSidebar() {
-        setVisible(!visible)
+        if visible, view == .search {
+            view = .explorer
+        } else {
+            setVisible(!visible)
+        }
+    }
+
+    /// ⇧⌘F (and the switcher): the sidebar shows on Search and its query field takes the keyboard.
+    func showSearch() {
+        view = .search
+        setVisible(true)
+        search.requestQueryFocus()
     }
 
     /// The divider drag, live: the panel frame is left alone.
@@ -514,6 +536,7 @@ final class ExplorerModel {
         opening = false
         revealing = nil
         scrollTarget = nil
+        search.clear()
     }
 
     /// Lists `folders` again, shallowest first. `then` runs after the last one.
