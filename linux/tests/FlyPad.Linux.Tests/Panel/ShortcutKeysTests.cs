@@ -37,6 +37,15 @@ public class ShortcutKeysTests
     }
 
     [Fact]
+    public void CtrlShiftFIsTheSearchShortcutAndCtrlFStaysWithThePage()
+    {
+        // F 41.
+        Assert.Equal("f", M('F', 41, ctrl: true, shift: true));
+        Assert.Null(M('f', 41, ctrl: true));
+        Assert.Null(M('F', 41, ctrl: true, shift: true, alt: true));
+    }
+
+    [Fact]
     public void CtrlBStaysWithThePage()
     {
         // B 56: bold in the editor.

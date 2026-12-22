@@ -1,7 +1,7 @@
 // The tab shortcuts: a capture-phase key controller on the panel window, so they run ahead of WebKit while the editor has the
 // keyboard (the Windows host forwards them from a page shim instead). Only Ctrl+T, Ctrl+Shift+T, Ctrl+W, Ctrl+S, Ctrl+Tab,
-// Ctrl+Shift+Tab, Ctrl+1..9, Alt+Z, Ctrl+Shift+E and Ctrl+Shift+O are taken (FlyPad.Linux.Core.Panel.ShortcutKeys); every
-// editing key (Ctrl+B included) stays with the page.
+// Ctrl+Shift+Tab, Ctrl+1..9, Alt+Z, Ctrl+Shift+E, Ctrl+Shift+F and Ctrl+Shift+O are taken (FlyPad.Linux.Core.Panel.ShortcutKeys);
+// every editing key (Ctrl+B and Ctrl+F included) stays with the page.
 // Esc is not here: the page's "escape" message and PanelWindow's own Escape controller hide the panel. A key controller (not a
 // Gtk.ShortcutController) gives the hardware keycode that the layout rules need (AZERTY digits, Tab).
 using FlyPad.Linux.Core.Panel;
@@ -46,8 +46,8 @@ internal sealed class Shortcuts
         if (_docs.RenamingId is not null) return true;
         // A popover, dialog or portal request of FlyPad's own is open: it has the keyboard.
         if (_controller.IsBusy) return false;
-        // T, W, S, Z, E and O are one-shot: a held key repeats without opening or closing a tab (or toggling) each time.
-        if (repeat && key is "t" or "w" or "s" or "z" or "e" or "o") return true;
+        // T, W, S, Z, E, F and O are one-shot: a held key repeats without opening or closing a tab (or toggling) each time.
+        if (repeat && key is "t" or "w" or "s" or "z" or "e" or "f" or "o") return true;
         try
         {
             return _docs.HandleShortcut(key, ctrl, shift, alt);

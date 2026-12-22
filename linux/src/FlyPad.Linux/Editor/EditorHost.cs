@@ -269,6 +269,17 @@ internal sealed class EditorHost
         return TryAsync("scrollToHeading", () => Bridge.ScrollToHeadingAsync(tabId, index), false);
     }
 
+    /// <summary>
+    /// Selects a search match in the tab's editor and scrolls it into view (line 1-based, from/to UTF-16 columns of the
+    /// line; the page clamps them). <paramref name="focus"/>: the web view and the editor take the keyboard; else the
+    /// keyboard stays where it is (the page draws the match without it). False when the page found no such range.
+    /// </summary>
+    public Task<bool> RevealMatchAsync(string tabId, int line, int from, int to, bool focus)
+    {
+        if (focus) View?.GrabFocus();
+        return TryAsync("revealMatch", () => Bridge.RevealMatchAsync(tabId, line, from, to, focus), false);
+    }
+
     /// <summary>Gives the web view the keyboard and puts the caret in the active editor.</summary>
     public Task FocusAsync()
     {

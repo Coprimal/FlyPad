@@ -16,7 +16,7 @@ public static class ShortcutKeys
     private const string BottomRow = "zxcvbnm"; // 52..58
 
     /// <summary>
-    /// The shortcut name (<c>t</c>, <c>w</c>, <c>s</c>, <c>z</c>, <c>e</c>, <c>o</c>, <c>tab</c>, <c>1</c>..<c>9</c>) the key is, or null. The names
+    /// The shortcut name (<c>t</c>, <c>w</c>, <c>s</c>, <c>z</c>, <c>e</c>, <c>f</c>, <c>o</c>, <c>tab</c>, <c>1</c>..<c>9</c>) the key is, or null. The names
     /// are the ones <c>DocumentsController.HandleShortcut</c> takes.
     /// </summary>
     public static string? Match(uint keyval, uint keycode, bool ctrl, bool shift, bool alt, bool super)
@@ -34,6 +34,8 @@ public static class ShortcutKeys
             // Ctrl+Shift+E (the sidebar) and Ctrl+Shift+O (Open Folder...); Ctrl+B, Ctrl+E and Ctrl+O stay with the page.
             'e' => ctrl && shift && !alt ? "e" : null,
             'o' => ctrl && shift && !alt ? "o" : null,
+            // Ctrl+Shift+F (the sidebar's Search); Ctrl+F stays the page's find.
+            'f' => ctrl && shift && !alt ? "f" : null,
             _ => null,
         };
     }

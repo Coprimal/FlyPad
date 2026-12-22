@@ -6,6 +6,7 @@ using FlyPad.Core;
 using FlyPad.Core.Bridge;
 using FlyPad.Core.Documents;
 using FlyPad.Core.Explorer;
+using FlyPad.Core.Search;
 using FlyPad.Linux.Core.Panel;
 using FlyPad.Linux.Editor;
 using FlyPad.Linux.Services;
@@ -49,6 +50,10 @@ internal sealed class DocumentsController
     private long? _switchStartedAt;
     private long? _placeholderShownAt;
     private bool _wrap;
+    /// <summary>The search match to select once its tab is ready (<see cref="RevealWhenReady"/>); the latest one wins.</summary>
+    private (Guid Id, TextSearch.LineMatch Match, bool Focus)? _pendingReveal;
+    /// <summary>Completes (with the page's answer, false when dropped) once the pending reveal ran or was dropped.</summary>
+    private TaskCompletionSource<bool>? _revealDone;
 
     public DocumentsController(EditorHost host, SettingsService settings, SessionStore sessions)
     {
@@ -59,8 +64,10 @@ internal sealed class DocumentsController
             () => _settings.Current.DefaultMarkdownMode);
         // Created after the store's restore: it reads the saved sidebar, so Visible and Width are right from now on.
         Explorer = new ExplorerController(Store, Ui.Post, (delay, action) => Ui.After(delay, action), ShellActions.MoveToTrash,
-            OpenPreview, OpenPermanent, Relocate, AnswerDelete);
+            (path, focus) => OpenPreview(path, focus), OpenPermanent, Relocate, AnswerDelete);
         Explorer.Failed += ShellActions.Beep;
+        // Attaches itself to the Explorer, which clears it when the folder changes and runs it when its view shows.
+        Search = new SearchController(Explorer, Ui.Post, (delay, action) => Ui.After(delay, action), OpenSearchMatch);
         Explorer.SidebarChanged += () => SidebarChanged?.Invoke();
         _wrap = settings.Current.WordWrap;
 
@@ -81,8 +88,14 @@ internal sealed class DocumentsController
 
     public EditorHost Host => _host;
 
-    /// <summary>The Explorer sidebar: its tree, and its visibility and width.</summary>
+    /// <summary>The Explorer sidebar: its tree, and its visibility, width and view.</summary>
     public ExplorerController Explorer { get; }
+
+    /// <summary>The sidebar's search in the Explorer's open folder.</summary>
+    public SearchController Search { get; }
+
+    /// <summary>The latest search match reveal: true once the page selected it; false when it was dropped or failed.</summary>
+    public Task<bool> RevealTask => _revealDone?.Task ?? Task.FromResult(false);
 
     /// <summary>The sidebar showed or hid (toggle, Open Folder, Close Folder): the panel renders it again (its frame stays).
     /// Never for a divider drag.</summary>
@@ -626,9 +639,9 @@ internal sealed class DocumentsController
     /// closed. Else a new preview tab takes the place of the current preview (<see cref="TabOrder.PreviewSlot"/>), or goes
     /// at the end; it and its placeholder show in this frame. The replaced preview is flushed after that
     /// (<see cref="FinishReplacingAsync"/>). <paramref name="focus"/>: the editor takes the keyboard once ready; else it stays
-    /// where it is (the tree).
+    /// where it is (the tree). Returns the tab shown.
     /// </summary>
-    public void OpenPreview(string path, bool focus)
+    public Guid OpenPreview(string path, bool focus)
     {
         path = Path.GetFullPath(path);
         if (Store.TabOpeningFile(path, Guid.Empty) is { } existing)
@@ -643,7 +656,7 @@ internal sealed class DocumentsController
             {
                 FocusWhenReady(existing);
             }
-            return;
+            return existing;
         }
         CancelRename();
         Guid? replaced = TabOrder.PreviewSlot(Store.Tabs, Store.Unsaved, Store.PreviewsBeingReplaced) is { } slot
@@ -654,6 +667,7 @@ internal sealed class DocumentsController
         Log.Event("preview opened", ("tab", TabId(id)), ("replacing", replaced is { } r ? TabId(r) : "none"));
         ActiveTabChanged(focus);
         if (replaced is { } previous) _previewFlush = FinishReplacingAsync(previous);
+        return id;
     }
 
     /// <summary>An Explorer double click or Enter: the file's open tab is selected, else it opens at the end (never in the
@@ -672,6 +686,78 @@ internal sealed class DocumentsController
         {
             FocusWhenReady(id);
         }
+    }
+
+    /// <summary>
+    /// A search result (SearchController's openAt): a single click (<paramref name="permanent"/> false) opens the file as the
+    /// preview tab with the keyboard kept in the results; a double click or Enter opens it as a permanent tab with the
+    /// keyboard in the editor. The tab and its placeholder show in this frame (the file is read off the UI thread); the
+    /// match is selected once the tab is ready (<see cref="RevealWhenReady"/>).
+    /// </summary>
+    private void OpenSearchMatch(string path, TextSearch.LineMatch match, bool permanent)
+    {
+        Guid id;
+        if (permanent)
+        {
+            OpenPermanent(path, focus: true);
+            if (Store.ActiveId is not { } active) return;
+            id = active;
+        }
+        else
+        {
+            id = OpenPreview(path, focus: false);
+        }
+        RevealWhenReady(id, match, focus: permanent);
+    }
+
+    /// <summary>
+    /// Once the tab is ready (now when it already shows its content), the page selects the match and scrolls to it; with
+    /// <paramref name="focus"/> false the editor does not take the keyboard (the page draws the match without it). Nothing
+    /// when another tab became active meanwhile or the tab got no editor. The latest call wins.
+    /// </summary>
+    private void RevealWhenReady(Guid id, TextSearch.LineMatch match, bool focus)
+    {
+        DropReveal();
+        _pendingReveal = (id, match, focus);
+        _revealDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (id == Store.ActiveId && IsContentReady && _pendingTab is null) RevealPending();
+        // The tab shows without an editor (the file became too big or not UTF-8): nothing to reveal, now or later.
+        else if (id == Store.ActiveId && Store.ActiveDocument is { } document && TabStore.EditorKind(document) is null) DropReveal();
+    }
+
+    /// <summary>The pending reveal, after the host steps already queued (the tab's activate or open), if its tab is still the one shown.</summary>
+    private void RevealPending()
+    {
+        if (_pendingReveal is not { } reveal || _revealDone is not { } done) return;
+        _pendingReveal = null;
+        if (reveal.Id != Store.ActiveId)
+        {
+            done.TrySetResult(false);
+            return;
+        }
+        Enqueue(async () =>
+        {
+            var revealed = false;
+            try
+            {
+                if (reveal.Id != Store.ActiveId || !IsContentReady) return;
+                var match = reveal.Match;
+                revealed = await _host.RevealMatchAsync(TabId(reveal.Id), match.Line, match.From, match.To, reveal.Focus);
+                Log.Event("search reveal", ("tabId", TabId(reveal.Id)), ("line", match.Line), ("from", match.From), ("to", match.To),
+                    ("focus", reveal.Focus ? "true" : "false"), ("ok", revealed ? "true" : "false"));
+            }
+            finally
+            {
+                done.TrySetResult(revealed);
+            }
+        });
+    }
+
+    /// <summary>A pending reveal that will never run (another tab shows, or its tab got no editor) is dropped.</summary>
+    private void DropReveal()
+    {
+        _pendingReveal = null;
+        _revealDone?.TrySetResult(false);
     }
 
     /// <summary>
@@ -866,9 +952,10 @@ internal sealed class DocumentsController
     // ---- Shortcuts ---------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// A tab shortcut: Ctrl+T, Ctrl+Shift+T, Ctrl+W, Ctrl+S, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9, Alt+Z, Ctrl+Shift+E (the
-    /// sidebar), Ctrl+Shift+O (Open Folder...). <paramref name="key"/> is <c>t</c>, <c>w</c>, <c>s</c>, <c>tab</c>, <c>z</c>,
-    /// <c>e</c>, <c>o</c> or a digit. True when it was one.
+    /// A tab shortcut: Ctrl+T, Ctrl+Shift+T, Ctrl+W, Ctrl+S, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9, Alt+Z, Ctrl+Shift+E (toggle
+    /// the sidebar; on Search: the Explorer), Ctrl+Shift+F (the sidebar on Search, the query focused with its text selected),
+    /// Ctrl+Shift+O (Open Folder...). <paramref name="key"/> is <c>t</c>, <c>w</c>, <c>s</c>, <c>tab</c>, <c>z</c>, <c>e</c>,
+    /// <c>f</c>, <c>o</c> or a digit. True when it was one.
     /// </summary>
     public bool HandleShortcut(string key, bool ctrl, bool shift, bool alt)
     {
@@ -893,6 +980,10 @@ internal sealed class DocumentsController
                 return ToggleWrap();
             case "e" when ctrl && shift && !alt:
                 Explorer.ToggleSidebar();
+                return true;
+            case "f" when ctrl && shift && !alt:
+                // The Search view's query field takes the keyboard with its text selected (SearchView, after this update).
+                Explorer.ShowSearch();
                 return true;
             case "o" when ctrl && shift && !alt:
                 ChooseFolder();
@@ -946,6 +1037,8 @@ internal sealed class DocumentsController
     /// (only here, never on every store change, so folders the user collapsed stay collapsed).</summary>
     private void ActiveTabChanged(bool focus = true)
     {
+        // A search match waiting for the previous tab never lands later (OpenSearchMatch sets its reveal after this).
+        DropReveal();
         _focusOnReady = focus && IsWindowActive();
         BeginWait(resetContent: true);
         Explorer.RevealActiveTab();
@@ -1137,6 +1230,12 @@ internal sealed class DocumentsController
             _focusOnReady = false;
             _ = _host.FocusAsync();
         }
+        // A search match waiting for this tab; one for a tab no longer shown is dropped.
+        if (_pendingReveal is { } reveal)
+        {
+            if (reveal.Id == id) RevealPending();
+            else DropReveal();
+        }
     }
 
     /// <summary>The Settings tab: shown in this frame, so nothing to wait for. The panel takes the keyboard from the hidden
@@ -1144,6 +1243,7 @@ internal sealed class DocumentsController
     private void ShowSettings(Guid id)
     {
         Log.Event("tab shown", ("tab", TabId(id)), ("kind", "settings"));
+        DropReveal();
         IsContentReady = false;
         _focusOnReady = false;
         EndWait();
@@ -1153,6 +1253,7 @@ internal sealed class DocumentsController
     private void FinishWithoutEditor(Guid id)
     {
         Log.Event("tab shown", ("tab", TabId(id)), ("kind", "none"));
+        DropReveal();
         IsContentReady = false;
         EndWait();
     }

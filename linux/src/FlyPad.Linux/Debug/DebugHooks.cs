@@ -1,6 +1,7 @@
 #if DEBUG
 using System.Globalization;
 using FlyPad.Core.Explorer;
+using FlyPad.Core.Search;
 
 namespace FlyPad.Linux;
 
@@ -41,11 +42,21 @@ internal sealed record DebugOptions(string? DataDirectory, bool OpenPanel, int? 
 /// <c>--wait</c> the process exits when the batch is done: 0, 3 when a command timed out (1 when one failed). Commands:
 /// show, hide, toggle, newTab, selectTab i, closeTab i, insert text, mode, open path, gc, quit; settings; fakeUpdate v and
 /// clearUpdate belong to a later phase (logged, not failed). Explorer: <c>openFolder path</c> (absolute, spaces kept) and
-/// <c>closeFolder</c> act at once; <c>sidebar on|off|toggle</c> goes through the Explorer's own toggle (the panel re-places);
+/// <c>closeFolder</c> act at once; <c>sidebar on|off|toggle</c> goes through the Explorer's own toggle (<c>toggle</c> is
+/// Ctrl+Shift+E; <c>off</c> first switches to the Explorer view, so it always hides; the panel's frame stays);
 /// <c>treeClick relpath</c> and <c>treeDoubleClick relpath</c> (relative to the open folder, "/" separators) wait up to
 /// <see cref="RowTimeout"/> per level for the row, expanding the folders above it, log <c>debug treeClick</c> right before
 /// the click (the start of click, placeholder, content), then return once the tab is shown and a replaced preview was
-/// flushed; <c>explorerState</c> logs one <c>debug explorerState</c> line. Debug builds only, so paths are logged here.
+/// flushed; <c>explorerState</c> logs one <c>debug explorerState</c> line. Search (on the SearchController, shown or not):
+/// <c>search &lt;field&gt;=&lt;value&gt;...</c> sets fields (<c>query</c>, <c>include</c>, <c>exclude</c>: text; <c>case</c>,
+/// <c>word</c>, <c>regex</c>, <c>ignore</c>: on|off), the others keep their value; a word that is not <c>&lt;field&gt;=</c>
+/// continues the previous value after one space (so a query may hold spaces and "="); then it waits until the run (debounce
+/// included) is done. <c>searchState</c> logs one <c>debug searchState</c> line (view, fields, files, matches, limited,
+/// running, error, the first 10 rows, the query's focus and selection); <c>searchClick n</c> and <c>searchDoubleClick n</c>
+/// (0-based index in the flattened rows, as <c>searchState</c> numbers them) log <c>debug searchClick row=n</c> right
+/// before the controller's own click (and double click), wait for the tab like <c>treeClick</c>, then for the match's
+/// reveal (<c>search reveal ...</c> is logged before they return). <c>panelFrame</c> logs the panel window's frame (X11,
+/// logical px), its GTK size and the sidebar's laid-out width. Debug builds only, so paths and queries are logged here.
 /// </summary>
 internal static class DebugHooks
 {
@@ -116,6 +127,8 @@ internal static class DebugHooks
             case "sidebar":
                 var explorer = app.Documents.Explorer;
                 if (argument is not ("on" or "off" or "toggle")) throw new ArgumentException("on, off or toggle expected");
+                // On Search, the toggle only switches to the Explorer: "off" switches first, so it always hides.
+                if (argument == "off") explorer.View = ExplorerController.SidebarView.Explorer;
                 if (argument == "toggle" || explorer.Visible != (argument == "on")) explorer.ToggleSidebar();
                 break;
             case "treeClick" or "treeDoubleClick":
@@ -128,6 +141,31 @@ internal static class DebugHooks
                 break;
             case "explorerState":
                 LogExplorerState(app);
+                break;
+            case "search":
+                var search = app.Documents.Search;
+                if (!SetSearchFields(argument, search)) throw new ArgumentException("<field>=<value> words expected");
+                // The batch's command timeout bounds the wait (debounce and walk).
+                while (search.Running) await Task.Delay(20);
+                break;
+            case "searchState":
+                LogSearchState(app);
+                break;
+            case "searchClick" or "searchDoubleClick":
+                var rows = app.Documents.Search.Rows;
+                if (!int.TryParse(argument, NumberStyles.None, CultureInfo.InvariantCulture, out var index) || index >= rows.Count)
+                    throw new ArgumentException("row index expected");
+                var reveal = app.Documents.RevealTask;
+                Log.Event($"debug {parts[0]}", ("row", index));
+                // As the view's gestures: the single click always acts, the double click adds to it.
+                app.Documents.Search.Click(rows[index]);
+                if (parts[0] == "searchDoubleClick") app.Documents.Search.DoubleClick(rows[index]);
+                await app.Documents.WhenPreviewSettledAsync();
+                // A match's reveal runs once its tab is ready; a header click starts none.
+                if (!ReferenceEquals(app.Documents.RevealTask, reveal)) await app.Documents.RevealTask;
+                break;
+            case "panelFrame":
+                LogPanelFrame(app);
                 break;
             case "gc":
                 // The soak's leak check (measure.sh): a full collection, then the managed heap the app still holds.
@@ -197,6 +235,97 @@ internal static class DebugHooks
             ("rows", explorer.Rows.Count),
             ("activeTabId", store.ActiveId is { } active ? DocumentsTabId(active) : "-"),
             ("tabs", $"[{tabs}]"));
+    }
+
+    /// <summary><c>search</c>'s argument: <c>&lt;field&gt;=&lt;value&gt;</c> words, a word that is not one continuing the previous
+    /// value. False (and nothing set) when it starts with no field, or gives a flag a value other than on|off.</summary>
+    private static bool SetSearchFields(string argument, SearchController search)
+    {
+        string[] texts = ["query", "include", "exclude"];
+        string[] flags = ["case", "word", "regex", "ignore"];
+        var fields = new List<(string Name, string Value)>();
+        foreach (var word in argument.Split(' '))
+        {
+            var equals = word.IndexOf('=', StringComparison.Ordinal);
+            var name = equals > 0 ? word[..equals] : null;
+            if (name is not null && (texts.Contains(name) || flags.Contains(name)))
+                fields.Add((name, word[(equals + 1)..]));
+            else if (fields.Count > 0)
+                fields[^1] = (fields[^1].Name, fields[^1].Value + " " + word);
+            else
+                return false;
+        }
+        if (fields.Count == 0 || !fields.All(field => texts.Contains(field.Name) || field.Value is "on" or "off")) return false;
+        foreach (var (name, value) in fields)
+        {
+            switch (name)
+            {
+                case "query": search.Query = value; break;
+                case "include": search.Include = value; break;
+                case "exclude": search.Exclude = value; break;
+                case "case": search.MatchCase = value == "on"; break;
+                case "word": search.WholeWord = value == "on"; break;
+                case "regex": search.UseRegex = value == "on"; break;
+                default: search.UseIgnore = value == "on"; break;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>One line: the sidebar's view, the fields, the totals, the state, the first 10 rows
+    /// (<c>&lt;index&gt;:file:&lt;relpath&gt;:&lt;count&gt;</c> or <c>&lt;index&gt;:match:&lt;relpath&gt;:&lt;line&gt;:&lt;from&gt;-&lt;to&gt;</c>,
+    /// the selected one marked "*"), and whether the query field has the keyboard with which selection.</summary>
+    private static void LogSearchState(App app)
+    {
+        var explorer = app.Documents.Explorer;
+        var search = app.Documents.Search;
+        var rows = search.Rows;
+        var first = string.Join(",", rows.Take(10).Select((row, index) =>
+        {
+            var mark = row.Id == search.Selection ? "*" : "";
+            return row switch
+            {
+                SearchController.Row.Match match when match.Index < match.Result.Matches.Count =>
+                    string.Create(CultureInfo.InvariantCulture,
+                        $"{mark}{index}:match:{row.File.RelativePath}:{match.Result.Matches[match.Index].Line}:{match.Result.Matches[match.Index].From}-{match.Result.Matches[match.Index].To}"),
+                _ => string.Create(CultureInfo.InvariantCulture, $"{mark}{index}:file:{row.File.RelativePath}:{row.File.Matches.Count}"),
+            };
+        }));
+        var view = app.Root.Search;
+        Log.Event("debug searchState",
+            ("view", explorer.View == ExplorerController.SidebarView.Search ? "search" : "explorer"),
+            ("visible", explorer.Visible),
+            ("query", search.Query),
+            ("case", search.MatchCase),
+            ("word", search.WholeWord),
+            ("regex", search.UseRegex),
+            ("include", search.Include),
+            ("exclude", search.Exclude),
+            ("ignore", search.UseIgnore),
+            ("files", search.Results.Count),
+            ("matches", search.MatchCount),
+            ("limited", search.Limited),
+            ("running", search.Running),
+            ("error", search.Error ?? "-"),
+            ("rows", rows.Count),
+            ("first", $"[{first}]"),
+            ("queryFocused", view.QueryHasFocus),
+            ("querySelection", view.QuerySelection));
+    }
+
+    /// <summary>One line: the panel window's frame (X11, logical px, "x,y,width,height"; "-" before its first show), its GTK
+    /// size, whether it shows, and the sidebar's laid-out width (0 while hidden).</summary>
+    private static void LogPanelFrame(App app)
+    {
+        var panel = app.Root.Panel;
+        var frame = panel.Frame is { } rect
+            ? string.Create(CultureInfo.InvariantCulture, $"{rect.X},{rect.Y},{rect.Width},{rect.Height}")
+            : "-";
+        Log.Event("debug panelFrame",
+            ("frame", frame),
+            ("window", string.Create(CultureInfo.InvariantCulture, $"{panel.Window.GetWidth()}x{panel.Window.GetHeight()}")),
+            ("visible", panel.IsShown),
+            ("sidebar", app.Root.SidebarAllocatedWidth));
     }
 
     private static string DocumentsTabId(Guid id) => Documents.DocumentsController.TabId(id);

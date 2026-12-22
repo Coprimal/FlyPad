@@ -1,4 +1,5 @@
-// The panel's content: the tab row, then the Explorer sidebar | divider | (the toolbar and the content card). The card is an overlay over the WebView (which stays
+// The panel's content: the tab row, then the sidebar (the Explorer | Search switcher over the Explorer or the Search view) |
+// divider | (the toolbar and the content card). The card is an overlay over the WebView (which stays
 // in place, so it keeps its frames and the page's `ready` still arrives): a native placeholder (its spinner fades in only
 // after 150 ms), the Settings page slot and the unavailable/missing message. A click switches the selection and shows the
 // placeholder in the same frame; the content shows once loaded. Mac: PanelRootView in App/Panel/PanelRootView.swift.
@@ -22,6 +23,11 @@ internal sealed class PanelRoot
     private readonly DocumentsController _docs;
     private readonly Gtk.Overlay _content = Gtk.Overlay.New();
     private readonly Gtk.Box _body = Gtk.Box.New(Gtk.Orientation.Horizontal, 0);
+    /// <summary>The sidebar: the switcher over the Explorer or the Search view.</summary>
+    private readonly Gtk.Box _sidebar = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
+    private readonly Gtk.Stack _sidebarViews = Gtk.Stack.New();
+    private readonly Gtk.Button _explorerButton = Gtk.Button.NewFromIconName("folder-symbolic");
+    private readonly Gtk.Button _searchButton = Gtk.Button.NewFromIconName("system-search-symbolic");
     private readonly Gtk.Box _divider = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
     /// <summary>The sidebar divider is being dragged: the sidebar's width when it started.</summary>
     private double? _dividerDragWidth;
@@ -70,6 +76,8 @@ internal sealed class PanelRoot
             return handled;
         };
         Explorer.Widget.AddController(explorerKeys);
+        Search = new SearchView(docs.Explorer, docs.Search, panel.Window);
+        Search.OpenFolderRequested += docs.ChooseFolder;
         _ = new Shortcuts(panel, docs, controller);
         AttachDrops();
 
@@ -114,7 +122,7 @@ internal sealed class PanelRoot
         main.Append(rule);
         main.Append(_content);
         _body.SetVexpand(true);
-        _body.Append(Explorer.Widget);
+        _body.Append(BuildSidebar());
         _body.Append(_divider);
         _body.Append(main);
         AttachDivider();
@@ -142,19 +150,75 @@ internal sealed class PanelRoot
 
     public Toolbar Toolbar { get; }
 
-    /// <summary>The Explorer sidebar, left of the toolbar and the editor.</summary>
+    /// <summary>The Explorer sidebar's tree view, left of the toolbar and the editor.</summary>
     public ExplorerView Explorer { get; }
+
+    /// <summary>The sidebar's Search view (in place of the tree while the switcher is on Search).</summary>
+    public SearchView Search { get; }
+
+    /// <summary>The panel window (the debug hooks log its frame).</summary>
+    public PanelWindow Panel => _panel;
+
+    /// <summary>The sidebar's laid-out width in px (its divider left out); 0 while hidden.</summary>
+    public int SidebarAllocatedWidth => _sidebar.GetVisible() ? _sidebar.GetWidth() : 0;
+
+    /// <summary>The Explorer | Search switcher over a stack of the two views. Its width is set by <see cref="RenderSidebar"/>
+    /// only: the stack counts only the shown view's width, and nothing inside expands it.</summary>
+    private Gtk.Box BuildSidebar()
+    {
+        _sidebar.AddCssClass("fp-sidebar");
+        _sidebar.SetHexpand(false);
+        var switcher = Gtk.Box.New(Gtk.Orientation.Horizontal, 2);
+        switcher.AddCssClass("fp-switcher");
+        SwitcherButton(_explorerButton, "Explorer (Ctrl+Shift+E)",
+            () => _docs.Explorer.View = ExplorerController.SidebarView.Explorer);
+        SwitcherButton(_searchButton, "Search (Ctrl+Shift+F)", _docs.Explorer.ShowSearch);
+        switcher.Append(_explorerButton);
+        switcher.Append(_searchButton);
+        _sidebar.Append(switcher);
+        _sidebar.Append(Gtk.Separator.New(Gtk.Orientation.Horizontal));
+        _sidebarViews.AddNamed(Explorer.Widget, "explorer");
+        _sidebarViews.AddNamed(Search.Widget, "search");
+        _sidebarViews.SetHhomogeneous(false);
+        _sidebarViews.SetVexpand(true);
+        _sidebar.Append(_sidebarViews);
+        return _sidebar;
+    }
+
+    private void SwitcherButton(Gtk.Button button, string tooltip, Action action)
+    {
+        button.SetTooltipText(tooltip);
+        button.SetFocusOnClick(false);
+        button.AddCssClass("flat");
+        button.AddCssClass("fp-tool");
+        // The view switches in the click's frame (the Explorer's change comes later, through post).
+        button.OnClicked += (_, _) => Busy.Safe("sidebar switcher", () =>
+        {
+            action();
+            RenderSidebar();
+        });
+    }
 
     /// <summary>The sidebar and its divider while it shows, at the Explorer's width clamped to the panel's so the editor keeps
     /// its minimum (the Explorer's width is left alone); neither while hidden. The panel window's width, not the body's
-    /// allocation, so the request never feeds back into the window's size.</summary>
+    /// allocation, so the request never feeds back into the window's size. Under the switcher: the tree or the search.</summary>
     private void RenderSidebar()
     {
         var explorer = _docs.Explorer;
-        Explorer.Widget.SetVisible(explorer.Visible);
+        var search = explorer.View == ExplorerController.SidebarView.Search;
+        _sidebar.SetVisible(explorer.Visible);
         _divider.SetVisible(explorer.Visible);
-        Explorer.Widget.SetSizeRequest(Math.Max(0, (int)Math.Round(ShownWidth()) - DividerWidth), -1);
+        _sidebar.SetSizeRequest(Math.Max(0, (int)Math.Round(ShownWidth()) - DividerWidth), -1);
+        _sidebarViews.SetVisibleChildName(search ? "search" : "explorer");
+        Mark(_explorerButton, !search);
+        Mark(_searchButton, search);
         Toolbar.UpdateSidebar();
+    }
+
+    private static void Mark(Gtk.Widget widget, bool on)
+    {
+        if (on) widget.AddCssClass("fp-on");
+        else widget.RemoveCssClass("fp-on");
     }
 
     /// <summary>The sidebar's laid-out width (its divider included) while it shows.</summary>

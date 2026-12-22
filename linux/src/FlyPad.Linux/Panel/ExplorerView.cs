@@ -160,8 +160,10 @@ internal sealed class ExplorerView
     /// <summary>True while the keyboard is in the view (a row, the name field, the header's buttons).</summary>
     public bool HasKeyboardFocus => Widget.GetStateFlags().HasFlag(Gtk.StateFlags.FocusWithin);
 
-    /// <summary>Esc belongs to the Explorer: its name field is open, or its shown tree is filtered.</summary>
-    public bool TakesEscape => _controller.NameField is not null || _controller is { Visible: true, Filter.Length: > 0 };
+    /// <summary>Esc belongs to the Explorer: its name field is open, or its shown tree is filtered (a filter left on the tree
+    /// hidden under the Search view does not hold Esc).</summary>
+    public bool TakesEscape => _controller.NameField is not null
+        || _controller is { Visible: true, View: ExplorerController.SidebarView.Explorer, Filter.Length: > 0 };
 
     /// <summary>
     /// Esc, in the controller's order: ends the name field (the row takes the keyboard back), else clears the filter. False
@@ -562,8 +564,7 @@ internal sealed class ExplorerView
         cell.Box.AddCssClass("fp-tree-row");
         cell.Chevron.SetPixelSize(12);
         cell.Chevron.AddCssClass("dim-label");
-        cell.Icon.SetPixelSize(14);
-        cell.Icon.AddCssClass("dim-label");
+        cell.Icon.SetPixelSize(FileIconImages.Size);
         cell.Label.SetXalign(0);
         cell.Label.SetEllipsize(Pango.EllipsizeMode.Middle);
         cell.Label.SetHexpand(true);
@@ -721,7 +722,7 @@ internal sealed class ExplorerView
     {
         cell.Label.SetText("");
         cell.Chevron.SetFromIconName(null);
-        cell.Icon.SetFromIconName(null);
+        cell.Icon.Clear();
         cell.Title.SetVisibleChildName("label");
         ClearField(cell);
         cell.Spinner.Stop();
@@ -753,7 +754,7 @@ internal sealed class ExplorerView
         cell.Chevron.SetMarginStart(row.Depth * Indent);
         // Files keep the chevron's place empty, so names line up.
         cell.Chevron.SetFromIconName(row.IsDirectory && !isCreate ? (row.Expanded ? "pan-down-symbolic" : "pan-end-symbolic") : null);
-        cell.Icon.SetFromIconName(row.IsDirectory ? "folder-symbolic" : "text-x-generic-symbolic");
+        FileIconImages.Apply(cell.Icon, isCreate ? "" : row.Name, row.IsDirectory, row.Expanded && !isCreate);
         if (cell.Label.GetText() != row.Name) cell.Label.SetText(row.Name);
         var loading = !isCreate && _controller.Loading.Contains(row.Path);
         if (loading != cell.Spinner.GetVisible())
@@ -1002,5 +1003,63 @@ internal sealed class ExplorerView
     {
         var name = Path.GetFileName(root);
         return name.Length > 0 ? name : root;
+    }
+}
+
+/// <summary>
+/// The colored file-type icons of the Explorer and the Search views: the icon name from the bundled map
+/// (<see cref="FileIcons"/>), drawn from its pre-rendered 32 px PNG (<c>file-icons/png/&lt;name&gt;@2x.png</c> next to the
+/// binary), so it stays sharp at scale 2. One texture per icon name, decoded once and shared by every row; a map or PNG that
+/// does not load falls back to the theme's symbolic icons (logged once). UI thread only.
+/// </summary>
+internal static class FileIconImages
+{
+    /// <summary>The icon's size in a row, in logical px.</summary>
+    public const int Size = 16;
+
+    private static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "file-icons");
+    /// <summary>The decoded texture per icon name; null when its PNG did not load (not tried again).</summary>
+    private static readonly Dictionary<string, Gdk.Texture?> Textures = new(StringComparer.Ordinal);
+    private static FileIcons? _icons;
+    private static bool _mapTried;
+
+    /// <summary>Shows the icon of an entry called <paramref name="name"/> in <paramref name="image"/>.</summary>
+    public static void Apply(Gtk.Image image, string name, bool isDirectory, bool expanded)
+    {
+        if (Icons() is { } icons && Texture(icons.IconName(name, isDirectory, expanded)) is { } texture)
+            image.SetFromPaintable(texture);
+        else
+            image.SetFromIconName(isDirectory ? "folder-symbolic" : "text-x-generic-symbolic");
+    }
+
+    private static FileIcons? Icons()
+    {
+        if (_mapTried) return _icons;
+        _mapTried = true;
+        try
+        {
+            _icons = new FileIcons(File.ReadAllText(Path.Combine(Folder, "map.json")));
+        }
+        catch (Exception error)
+        {
+            Log.Event("file icons map failed", ("error", error.GetType().Name));
+        }
+        return _icons;
+    }
+
+    private static Gdk.Texture? Texture(string icon)
+    {
+        if (Textures.TryGetValue(icon, out var cached)) return cached;
+        Gdk.Texture? texture = null;
+        try
+        {
+            texture = Gdk.Texture.NewFromFilename(Path.Combine(Folder, "png", icon + "@2x.png"));
+        }
+        catch (Exception error)
+        {
+            Log.Event("file icon failed", ("icon", icon), ("error", error.GetType().Name));
+        }
+        Textures[icon] = texture;
+        return texture;
     }
 }
