@@ -1,5 +1,5 @@
-// The tab row: tab capsules (close button, pin mark or unsaved dot, struck-through when missing, italic while a preview), the New Tab, Minimize
-// and Pin buttons. Mac: App/Panel/TabBarView.swift. The capsules are reused by tab id and updated only when a tab's snapshot
+// The tab row: the sidebar toggle, tab capsules (close button, pin mark or unsaved dot, struck-through when missing, italic while a preview),
+// the New Tab, Minimize and Pin buttons. Mac: App/Panel/TabBarView.swift. The capsules are reused by tab id and updated only when a tab's snapshot
 // changed (TabStore raises Changed on every draft write), so a rename field, a drag or a hover is never rebuilt under the user.
 using System.Diagnostics;
 using FlyPad.Core;
@@ -25,6 +25,7 @@ internal sealed class TabBar
     private readonly Stack<Capsule> _spare = [];
     private const int MaxSpareCapsules = 4;
     private readonly Gtk.Button _pin = Gtk.Button.New();
+    private readonly Gtk.Button _sidebar;
     private TabRowState _state = new([]);
     /// <summary>The preview tabs (an Explorer single click) as last drawn: their title is italic (not part of <see cref="TabChip"/>).</summary>
     private HashSet<Guid> _previews = [];
@@ -62,8 +63,17 @@ internal sealed class TabBar
         strip.SetChild(scroller);
         strip.AddOverlay(_indicator);
         Strip = strip;
+        // The sidebar toggle, at the row's left edge, set apart from the tabs by a hairline.
+        _sidebar = ToolButton("sidebar-show-symbolic", "Toggle Sidebar (Ctrl+Shift+E)", _docs.Explorer.ToggleSidebar);
+        var hairline = Gtk.Separator.New(Gtk.Orientation.Vertical);
+        hairline.SetSizeRequest(1, 16);
+        hairline.SetValign(Gtk.Align.Center);
+        hairline.SetMarginStart(2);
+        hairline.SetMarginEnd(2);
         // First: the move-by-drag spacer stays after the tabs.
-        row.InsertChildAfter(strip, null);
+        row.InsertChildAfter(_sidebar, null);
+        row.InsertChildAfter(hairline, _sidebar);
+        row.InsertChildAfter(strip, hairline);
         menu.AttachTo(row);
 
         var drag = Gtk.GestureDrag.New();
@@ -183,6 +193,13 @@ internal sealed class TabBar
         button.AddCssClass("fp-tool");
         button.OnClicked += (_, _) => Busy.Safe("tab row button", action);
         return button;
+    }
+
+    /// <summary>The sidebar toggle shows whether the Explorer sidebar is shown (PanelRoot calls it on every Explorer change).</summary>
+    public void UpdateSidebar()
+    {
+        if (_docs.Explorer.Visible) _sidebar.AddCssClass("fp-on");
+        else _sidebar.RemoveCssClass("fp-on");
     }
 
     private void UpdatePin()

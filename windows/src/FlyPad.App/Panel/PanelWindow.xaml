@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The panel: the tab row and a hairline across the whole width; below them the sidebar (while shown: the Explorer |
-     Search switcher over the Explorer or the Search view), its divider, and the editor column: the toolbar band (sidebar toggle, file path, TOC, WYSIWYG/Source, Wrap, Pin, More), a
+<!-- The panel: the tab row (the sidebar toggle, a hairline, the tabs) and a hairline across the whole width; below them the
+     sidebar (while shown: the Explorer | Search switcher over the Explorer or the Search view), its divider, and the editor
+     column: the toolbar band (file path, TOC, WYSIWYG/Source, Wrap, Pin, More), a
      hairline and the editor area. Only the layout and names are here: tab headers, menus, flyouts, the divider's grab area
      and every handler are built in PanelWindow.xaml.cs. -->
 <Window
@@ -31,15 +32,28 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- The tab row: the Update button sits beside the TabView, not in its footer, which a full row squeezes out. -->
+        <!-- The tab row: the sidebar toggle at its left edge, set apart from the tabs by a hairline. The Update button sits
+             beside the TabView, not in its footer, which a full row squeezes out. -->
         <Grid Grid.Row="0" ColumnSpacing="4">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
+            <ToggleButton x:Name="SidebarButton" Grid.Column="0" Margin="6,0,0,0" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE89F;" FontSize="14" />
+            </ToggleButton>
+            <Rectangle
+                Grid.Column="1"
+                Width="1"
+                Height="16"
+                Margin="2,0,2,0"
+                VerticalAlignment="Center"
+                Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
             <TabView
                 x:Name="Tabs"
-                Grid.Column="0"
+                Grid.Column="2"
                 VerticalAlignment="Top"
                 IsAddTabButtonVisible="True"
                 CanReorderTabs="True"
@@ -54,7 +68,7 @@
             <!-- Shown while an update waits. -->
             <Button
                 x:Name="UpdateButton"
-                Grid.Column="1"
+                Grid.Column="3"
                 Visibility="Collapsed"
                 Margin="0,0,6,0"
                 Padding="10,2,10,2"
@@ -135,7 +149,6 @@
                     ColumnSpacing="4"
                     Background="{ThemeResource PanelToolbarFill}">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -143,19 +156,16 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <ToggleButton x:Name="SidebarButton" Grid.Column="0">
-                        <FontIcon Glyph="&#xE89F;" FontSize="14" />
-                    </ToggleButton>
                     <TextBlock
                         x:Name="PathText"
-                        Grid.Column="1"
+                        Grid.Column="0"
                         VerticalAlignment="Center"
                         TextTrimming="CharacterEllipsis"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <Button x:Name="TocButton" Grid.Column="2">
+                    <Button x:Name="TocButton" Grid.Column="1">
                         <FontIcon Glyph="&#xE8FD;" FontSize="14" />
                     </Button>
-                    <StackPanel x:Name="ModeSwitch" Grid.Column="3" Orientation="Horizontal" Spacing="2">
+                    <StackPanel x:Name="ModeSwitch" Grid.Column="2" Orientation="Horizontal" Spacing="2">
                         <ToggleButton x:Name="WysiwygButton">
                             <FontIcon Glyph="&#xE8A5;" FontSize="14" />
                         </ToggleButton>
@@ -163,13 +173,13 @@
                             <FontIcon Glyph="&#xE943;" FontSize="14" />
                         </ToggleButton>
                     </StackPanel>
-                    <ToggleButton x:Name="WrapButton" Grid.Column="4">
+                    <ToggleButton x:Name="WrapButton" Grid.Column="3">
                         <FontIcon Glyph="&#xE751;" FontSize="14" />
                     </ToggleButton>
-                    <ToggleButton x:Name="PinButton" Grid.Column="5">
+                    <ToggleButton x:Name="PinButton" Grid.Column="4">
                         <FontIcon x:Name="PinIcon" Glyph="&#xE718;" FontSize="14" />
                     </ToggleButton>
-                    <Button x:Name="MoreButton" Grid.Column="6">
+                    <Button x:Name="MoreButton" Grid.Column="5">
                         <FontIcon Glyph="&#xE712;" FontSize="14" />
                     </Button>
                 </Grid>

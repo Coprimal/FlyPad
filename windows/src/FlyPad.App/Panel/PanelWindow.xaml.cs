@@ -74,6 +74,16 @@ public sealed partial class PanelWindow : Window
     private bool _deleteDialogOpen;
     /// <summary>The sidebar divider is being dragged: the sidebar's width when it started, and the pointer's x then.</summary>
     private (double Width, double X)? _dividerDrag;
+    /// <summary>How long a show or a hide of the sidebar slides, in ms.</summary>
+    private const double SidebarSlideMs = 250;
+    /// <summary>The Explorer's visibility the sidebar shows, or slides to.</summary>
+    private bool _sidebarShown;
+    /// <summary>How much of the sidebar's width shows: 0 hidden, 1 shown, between them while it slides.</summary>
+    private double _sidebarReveal;
+    /// <summary>The sidebar is sliding: the reveal it started from, and when (a Stopwatch timestamp).</summary>
+    private (double From, long Start)? _sidebarSlide;
+    /// <summary>The system's "Animation effects" setting (off: the sidebar shows and hides at once).</summary>
+    private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
 
     internal PanelWindow(SettingsService settings, ThemeService theme, UpdateService updates)
     {
@@ -322,11 +332,17 @@ public sealed partial class PanelWindow : Window
 
     /// <summary>The sidebar and its divider while it shows, at the Explorer's width clamped to the body so the editor keeps
     /// its minimum (<see cref="EdgeSnap.SidebarWidth"/>; the Explorer's width is left alone); nothing (0 wide) while hidden.
+    /// A show or a hide slides it (<see cref="StartSidebarSlide"/>); a divider drag or a resize follows at once.
     /// Under its switcher it shows the Explorer's view: the tree or the search.</summary>
     private void RenderSidebar()
     {
         ExplorerController explorer = _model.Explorer;
-        Visibility visibility = explorer.Visible ? Visibility.Visible : Visibility.Collapsed;
+        if (explorer.Visible != _sidebarShown)
+        {
+            _sidebarShown = explorer.Visible;
+            StartSidebarSlide();
+        }
+        Visibility visibility = _sidebarReveal > 0 ? Visibility.Visible : Visibility.Collapsed;
         bool search = explorer.View == ExplorerController.SidebarView.Search;
         SidebarPane.Visibility = visibility;
         ExplorerPane.Visibility = search ? Visibility.Collapsed : Visibility.Visible;
@@ -334,10 +350,47 @@ public sealed partial class PanelWindow : Window
         ExplorerViewButton.IsChecked = !search;
         SearchViewButton.IsChecked = search;
         SidebarDivider.Visibility = visibility;
-        SidebarGrip.Visibility = visibility;
-        SidebarColumn.Width = new GridLength(explorer.Visible ? ShownSidebar : 0);
-        DividerColumn.Width = new GridLength(explorer.Visible ? 1 : 0);
+        SidebarGrip.Visibility = explorer.Visible ? Visibility.Visible : Visibility.Collapsed;
+        double shown = ShownSidebar;
+        double width = shown * _sidebarReveal;
+        SidebarColumn.Width = new GridLength(width);
+        // While it slides, the sidebar keeps its full width (nothing reflows): its left part lies past the panel's edge.
+        SidebarPane.Margin = new Thickness(width - shown, 0, 0, 0);
+        DividerColumn.Width = new GridLength(_sidebarReveal > 0 ? 1 : 0);
         SidebarButton.IsChecked = explorer.Visible;
+    }
+
+    /// <summary>A show slides the sidebar in from the panel's left edge while the editor gives up its width, a hide slides it
+    /// back out: 250 ms, eased out, from where it is. At once while the panel is hidden (no frames come) or with the
+    /// system's animations off.</summary>
+    private void StartSidebarSlide()
+    {
+        if (!IsShown || !_uiSettings.AnimationsEnabled)
+        {
+            StopSidebarSlide();
+            _sidebarReveal = _sidebarShown ? 1 : 0;
+            return;
+        }
+        if (_sidebarSlide is null) CompositionTarget.Rendering += OnSidebarSlideFrame;
+        _sidebarSlide = (_sidebarReveal, System.Diagnostics.Stopwatch.GetTimestamp());
+    }
+
+    private void OnSidebarSlideFrame(object? sender, object e)
+    {
+        if (_sidebarSlide is not { } slide) return;
+        double t = Math.Min(System.Diagnostics.Stopwatch.GetElapsedTime(slide.Start).TotalMilliseconds / SidebarSlideMs, 1);
+        double target = _sidebarShown ? 1 : 0;
+        // Ease out (cubic): fast at first, settling at the end.
+        _sidebarReveal = t >= 1 ? target : slide.From + (target - slide.From) * (1 - Math.Pow(1 - t, 3));
+        if (t >= 1) StopSidebarSlide();
+        RenderSidebar();
+    }
+
+    private void StopSidebarSlide()
+    {
+        if (_sidebarSlide is null) return;
+        _sidebarSlide = null;
+        CompositionTarget.Rendering -= OnSidebarSlideFrame;
     }
 
     private void RenderToolbar()
@@ -472,6 +525,9 @@ public sealed partial class PanelWindow : Window
         };
         _model.Explorer.Changed += RenderSidebar;
         _model.SidebarChanged += RenderSidebar;
+        // The first render shows the restored sidebar as it is: only a later show or hide slides.
+        _sidebarShown = _model.Explorer.Visible;
+        _sidebarReveal = _sidebarShown ? 1 : 0;
 
         SidebarGrip = new DividerGrip { Width = 7, Margin = new Thickness(-3, 0, -3, 0), Visibility = Visibility.Collapsed };
         Grid.SetColumn(SidebarGrip, 1);

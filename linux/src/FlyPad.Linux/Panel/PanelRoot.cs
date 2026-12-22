@@ -29,6 +29,9 @@ internal sealed class PanelRoot
     private readonly Gtk.Button _explorerButton = Gtk.Button.NewFromIconName("folder-symbolic");
     private readonly Gtk.Button _searchButton = Gtk.Button.NewFromIconName("system-search-symbolic");
     private readonly Gtk.Box _divider = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
+    /// <summary>The sidebar and its divider: they slide in from the panel's left edge while the editor gives up its width
+    /// (and back out). Only a show or a hide animates; GTK skips it while unmapped or with gtk-enable-animations off.</summary>
+    private readonly Gtk.Revealer _sidebarRevealer = Gtk.Revealer.New();
     /// <summary>The sidebar divider is being dragged: the sidebar's width when it started.</summary>
     private double? _dividerDragWidth;
     private readonly Gtk.Box _placeholder = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
@@ -122,8 +125,13 @@ internal sealed class PanelRoot
         main.Append(rule);
         main.Append(_content);
         _body.SetVexpand(true);
-        _body.Append(BuildSidebar());
-        _body.Append(_divider);
+        var sidebarAndDivider = Gtk.Box.New(Gtk.Orientation.Horizontal, 0);
+        sidebarAndDivider.Append(BuildSidebar());
+        sidebarAndDivider.Append(_divider);
+        _sidebarRevealer.SetTransitionType(Gtk.RevealerTransitionType.SlideRight);
+        _sidebarRevealer.SetTransitionDuration(250);
+        _sidebarRevealer.SetChild(sidebarAndDivider);
+        _body.Append(_sidebarRevealer);
         _body.Append(main);
         AttachDivider();
         panel.SetBody(_body);
@@ -160,7 +168,7 @@ internal sealed class PanelRoot
     public PanelWindow Panel => _panel;
 
     /// <summary>The sidebar's laid-out width in px (its divider left out); 0 while hidden.</summary>
-    public int SidebarAllocatedWidth => _sidebar.GetVisible() ? _sidebar.GetWidth() : 0;
+    public int SidebarAllocatedWidth => _sidebarRevealer.GetRevealChild() ? _sidebar.GetWidth() : 0;
 
     /// <summary>The Explorer | Search switcher over a stack of the two views. Its width is set by <see cref="RenderSidebar"/>
     /// only: the stack counts only the shown view's width, and nothing inside expands it.</summary>
@@ -200,19 +208,19 @@ internal sealed class PanelRoot
     }
 
     /// <summary>The sidebar and its divider while it shows, at the Explorer's width clamped to the panel's so the editor keeps
-    /// its minimum (the Explorer's width is left alone); neither while hidden. The panel window's width, not the body's
-    /// allocation, so the request never feeds back into the window's size. Under the switcher: the tree or the search.</summary>
+    /// its minimum (the Explorer's width is left alone); neither while hidden (they slide in or out). The panel window's
+    /// width, not the body's allocation, so the request never feeds back into the window's size. Under the switcher: the
+    /// tree or the search.</summary>
     private void RenderSidebar()
     {
         var explorer = _docs.Explorer;
         var search = explorer.View == ExplorerController.SidebarView.Search;
-        _sidebar.SetVisible(explorer.Visible);
-        _divider.SetVisible(explorer.Visible);
+        _sidebarRevealer.SetRevealChild(explorer.Visible);
         _sidebar.SetSizeRequest(Math.Max(0, (int)Math.Round(ShownWidth()) - DividerWidth), -1);
         _sidebarViews.SetVisibleChildName(search ? "search" : "explorer");
         Mark(_explorerButton, !search);
         Mark(_searchButton, search);
-        Toolbar.UpdateSidebar();
+        Tabs.UpdateSidebar();
     }
 
     private static void Mark(Gtk.Widget widget, bool on)
