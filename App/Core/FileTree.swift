@@ -114,7 +114,7 @@ struct FileTree: Equatable, Sendable {
     }
 
     /// Folders first, then names as Finder orders them (ignoring case, numbers by value: "file2" before "file10").
-    private static func inOrder(_ a: Entry, _ b: Entry) -> Bool {
+    static func inOrder(_ a: Entry, _ b: Entry) -> Bool {
         if a.isDirectory != b.isDirectory { return a.isDirectory }
         switch a.name.localizedStandardCompare(b.name) {
         case .orderedAscending: return true

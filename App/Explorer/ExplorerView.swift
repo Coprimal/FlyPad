@@ -143,10 +143,7 @@ struct ExplorerView: View {
         case .newName(let depth, let isDirectory):
             HStack(spacing: 4) {
                 Color.clear.frame(width: 12)
-                Image(systemName: isDirectory ? "folder" : "doc")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16)
+                FileIconView(name: explorer.nameField?.text ?? "", isDirectory: isDirectory, expanded: false)
                 nameField
             }
             .padding(.leading, CGFloat(depth) * TreeRowStyle.indent)
@@ -443,10 +440,7 @@ private struct TreeRow<Label: View>: View {
                 }
             }
             .frame(width: 12)
-            Image(systemName: row.isDirectory ? "folder" : "doc")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .frame(width: 16)
+            FileIconView(name: row.name, isDirectory: row.isDirectory, expanded: row.expanded)
             label()
             Spacer(minLength: 0)
             if loading {
@@ -546,5 +540,69 @@ private struct HeaderButton: View {
         .accessibilityLabel(Text(help))
         .animation(Motion.hover, value: hovered)
         .onHover { hovered = $0 }
+    }
+}
+
+/// A tree entry's colored file-type icon, 16 pt.
+struct FileIconView: View {
+    let name: String
+    let isDirectory: Bool
+    let expanded: Bool
+
+    var body: some View {
+        let icon = FileIcons.bundled.iconName(for: name, isDirectory: isDirectory, expanded: expanded)
+        Image(nsImage: FileIcons.image(named: icon))
+            .resizable()
+            .frame(width: 16, height: 16)
+    }
+}
+
+extension FileIcons {
+    /// The lookup from the bundled `file-icons/map.json`; files and folders get the plain icons if it fails to load.
+    static let bundled: FileIcons = {
+        let fallback = Data((#"{"fileNames":{},"fileExtensions":{},"file":"file","folder":"folder","#
+            + #""folderExpanded":"folder-open"}"#).utf8)
+        guard let url = iconsFolder?.appendingPathComponent("map.json"), let data = try? Data(contentsOf: url),
+              let icons = try? FileIcons(mapJSON: data)
+        else {
+            Log.panel.error("file icons: map.json missing or invalid")
+            return try! FileIcons(mapJSON: fallback)
+        }
+        return icons
+    }()
+
+    private static let iconsFolder = Bundle.main.url(forResource: "file-icons", withExtension: nil)
+
+    /// One decoded image per icon name, never per row.
+    @MainActor private static var images: [String: NSImage] = [:]
+
+    /// The bundled icon `name`, 16 pt: its SVG, else its PNGs (16 and 32 px), else an empty image. Cached per name.
+    @MainActor static func image(named name: String) -> NSImage {
+        if let cached = images[name] { return cached }
+        let image = load(name) ?? NSImage(size: NSSize(width: 16, height: 16))
+        images[name] = image
+        return image
+    }
+
+    @MainActor private static func load(_ name: String) -> NSImage? {
+        guard let folder = iconsFolder else { return nil }
+        let size = NSSize(width: 16, height: 16)
+        if let svg = NSImage(contentsOf: folder.appendingPathComponent("svg/\(name).svg")), svg.isValid,
+           !svg.representations.isEmpty {
+            svg.size = size
+            return svg
+        }
+        let png = NSImage(size: size)
+        for file in ["\(name).png", "\(name)@2x.png"] {
+            if let rep = NSImageRep(contentsOf: folder.appendingPathComponent("png/\(file)")) {
+                rep.size = size
+                png.addRepresentation(rep)
+            }
+        }
+        guard !png.representations.isEmpty else {
+            Log.panel.error("file icons: no image for \(name, privacy: .public)")
+            return nil
+        }
+        return png
     }
 }

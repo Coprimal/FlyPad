@@ -17,7 +17,7 @@ import {
   setSearchQuery,
 } from '@codemirror/search'
 import { EditorView } from '@codemirror/view'
-import { TextSelection } from '@milkdown/kit/prose/state'
+import { type EditorState, TextSelection } from '@milkdown/kit/prose/state'
 import type { EditorView as ProseView } from '@milkdown/kit/prose/view'
 import {
   replaceAll as replaceAllProse,
@@ -138,6 +138,39 @@ export function codeAdapter(view: EditorView): FindAdapter {
   }
 }
 
+/// The query's matches in a WYSIWYG document, in order, empty ones left out, at most `limit` (non-overlapping).
+export function proseMatches(state: EditorState, query: ProseQuery, limit: number): FindRange[] {
+  const list: FindRange[] = []
+  let pos = 0
+  while (list.length < limit) {
+    const result = query.findNext(state, pos)
+    if (!result) break
+    if (result.to > result.from) list.push({ from: result.from, to: result.to })
+    pos = result.to > result.from ? result.to : result.to + 1
+  }
+  return list
+}
+
+/// The viewport rectangle of a WYSIWYG position: inside a code block, its line in the block's CodeMirror.
+export function proseRectOf(view: ProseView, pos: number): { top: number; bottom: number } | null {
+  const $pos = view.state.doc.resolve(pos)
+  if ($pos.parent.type.name === 'code_block') {
+    const blockPos = $pos.before()
+    const dom = view.nodeDOM(blockPos)
+    if (!(dom instanceof HTMLElement)) return null
+    const cmDom = dom.querySelector('.cm-editor')
+    const cm = cmDom instanceof HTMLElement ? EditorView.findFromDOM(cmDom) : null
+    if (!cm) return dom.getBoundingClientRect()
+    const line = cm.lineBlockAt(Math.min(pos - blockPos - 1, cm.state.doc.length))
+    return { top: cm.documentTop + line.top, bottom: cm.documentTop + line.bottom }
+  }
+  try {
+    return view.coordsAtPos(pos)
+  } catch {
+    return null
+  }
+}
+
 /// A WYSIWYG Markdown tab. `gate` is its edit gate: a replacement from the widget follows no input event in the text,
 /// so it is noted as input first, or it would never count as an edit (and never be saved).
 export function proseAdapter(view: ProseView, container: HTMLElement, gate: EditGate): FindAdapter {
@@ -148,14 +181,7 @@ export function proseAdapter(view: ProseView, container: HTMLElement, gate: Edit
     if (!query?.valid) return []
     const state = view.state
     if (cache && cache.doc === state.doc && cache.query === query) return cache.list
-    const list: FindRange[] = []
-    let pos = 0
-    while (list.length < LIMIT) {
-      const result = query.findNext(state, pos)
-      if (!result) break
-      if (result.to > result.from) list.push({ from: result.from, to: result.to })
-      pos = result.to > result.from ? result.to : result.to + 1
-    }
+    const list = proseMatches(state, query, LIMIT)
     cache = { doc: state.doc, query, list }
     return list
   }
@@ -181,26 +207,6 @@ export function proseAdapter(view: ProseView, container: HTMLElement, gate: Edit
     return blocks
   }
 
-  /// The viewport rectangle of a position: inside a code block, its line in the block's CodeMirror.
-  const rectOf = (pos: number): { top: number; bottom: number } | null => {
-    const $pos = view.state.doc.resolve(pos)
-    if ($pos.parent.type.name === 'code_block') {
-      const blockPos = $pos.before()
-      const dom = view.nodeDOM(blockPos)
-      if (!(dom instanceof HTMLElement)) return null
-      const cmDom = dom.querySelector('.cm-editor')
-      const cm = cmDom instanceof HTMLElement ? EditorView.findFromDOM(cmDom) : null
-      if (!cm) return dom.getBoundingClientRect()
-      const line = cm.lineBlockAt(Math.min(pos - blockPos - 1, cm.state.doc.length))
-      return { top: cm.documentTop + line.top, bottom: cm.documentTop + line.bottom }
-    }
-    try {
-      return view.coordsAtPos(pos)
-    } catch {
-      return null
-    }
-  }
-
   return {
     setQuery(next) {
       if (view.isDestroyed) return
@@ -218,7 +224,7 @@ export function proseAdapter(view: ProseView, container: HTMLElement, gate: Edit
       // through its node view, which then has the focus).
       const active = document.activeElement
       if (active && active !== view.dom && view.dom.contains(active)) view.focus()
-      const rect = rectOf(range.from)
+      const rect = proseRectOf(view, range.from)
       if (!rect) return
       // The page scrolls (Markdown tabs): only when the match is out of view or under the widget.
       if (rect.top < topClearance + 8 || rect.bottom > window.innerHeight - 8) {

@@ -35,6 +35,10 @@ targets:
       # About logo.
       - path: assets/logo.png
         buildPhase: resources
+      # Colored file-type icons (svg/, png/, map.json, LICENSE), copied as a folder: Contents/Resources/file-icons.
+      - path: assets/file-icons
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: KeyboardShortcuts
       - package: Sparkle

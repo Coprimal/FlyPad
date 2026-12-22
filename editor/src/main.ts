@@ -14,9 +14,10 @@ import { setCodeMirrorTheme } from '@milkdown/crepe/feature/code-mirror'
 import { editorViewCtx } from '@milkdown/kit/core'
 import { TextSelection } from '@milkdown/kit/prose/state'
 import { setMarkdown } from '@milkdown/kit/utils'
-import { codeTheme, createCodeEditor, type CodeEditor } from './code'
-import { codeAdapter, type FindAdapter, installFind, proseAdapter } from './find'
-import { createMarkdownEditor, FLYPAD_ORIGIN, type MarkdownEditor } from './markdown'
+import { SearchQuery as ProseQuery } from 'prosemirror-search'
+import { codeTheme, createCodeEditor, detectLineBreak, setReveal, type CodeEditor } from './code'
+import { codeAdapter, type FindAdapter, installFind, proseAdapter, proseMatches, proseRectOf } from './find'
+import { createMarkdownEditor, FLYPAD_ORIGIN, type MarkdownEditor, revealKey } from './markdown'
 
 // The bridge between the native host (Swift) and the editors: `window.flypad`.
 //
@@ -121,7 +122,11 @@ const find = installFind({
     return adapter
   },
   container: () => (activeId == null ? null : (tabs.get(activeId)?.container ?? null)),
-  post,
+  post(message) {
+    // The widget's current match takes over from a revealed one.
+    if (message.open) clearReveal(activeId == null ? undefined : tabs.get(activeId))
+    post(message)
+  },
 })
 
 let queue: Promise<unknown> = Promise.resolve()
@@ -288,6 +293,66 @@ function scrollToHeading(tab: Tab, index: number): boolean {
   const view = editor.code.view
   view.dispatch({ selection: { anchor: heading.pos }, effects: EditorView.scrollIntoView(heading.pos, { y: 'start', yMargin: 12 }) })
   view.focus()
+  return true
+}
+
+/// Clears a tab's revealed match (revealMatch).
+function clearReveal(tab: Tab | undefined) {
+  const editor = tab?.editor
+  if (editor?.type === 'code') editor.code.view.dispatch({ effects: setReveal.of(null) })
+  else if (editor) {
+    const view = editor.markdown.crepe.editor.ctx.get(editorViewCtx)
+    view.dispatch(view.state.tr.setMeta(revealKey, null))
+  }
+}
+
+const clamp = (value: number, min: number, max: number) => Math.min(Math.max(Math.trunc(value) || 0, min), max)
+
+/// Selects a search match and scrolls it into view: `line` is 1-based, `from` and `to` are UTF-16 columns in that line
+/// (all clamped to the document). Code and Source tabs select the exact range, centred. WYSIWYG selects the k-th
+/// occurrence of the matched text (case-sensitive literal), k being its occurrences before the match in the Markdown;
+/// false, with nothing changed, when there is none. Never switches the mode; the editor takes the focus only when `focus`.
+/// The match is also drawn as the find widget's current one (an editor draws no selection without the focus), until the
+/// next change of text or selection there, or the find widget opens.
+function revealMatch(tab: Tab, line: number, from: number, to: number, focus: boolean): boolean {
+  const editor = tab.editor
+  if (!editor) return false
+  if (editor.type === 'code') {
+    const view = editor.code.view
+    const doc = view.state.doc
+    const target = doc.line(clamp(line, 1, doc.lines))
+    const start = clamp(from, 0, target.length)
+    const end = clamp(to, start, target.length)
+    view.dispatch({
+      selection: { anchor: target.from + start, head: target.from + end },
+      effects: [EditorView.scrollIntoView(target.from + start, { y: 'center' }), setReveal.of({ from: target.from + start, to: target.from + end })],
+    })
+    if (focus) view.focus()
+    return true
+  }
+  // Lines as the search (and CodeMirror) split them: at the one separator the text uses most only.
+  const source = currentText(tab)
+  const separator = detectLineBreak(source)
+  const lines = separator === null ? [source] : source.split(separator)
+  const index = clamp(line, 1, lines.length) - 1
+  let offset = 0
+  for (let i = 0; i < index; i++) offset += lines[i].length + (separator?.length ?? 0)
+  const text = lines[index]
+  const start = clamp(from, 0, text.length)
+  const needle = text.slice(start, clamp(to, start, text.length))
+  if (needle === '') return false
+  // Non-overlapping, as the WYSIWYG search counts (a match overlapping an earlier one may be unreachable: false).
+  const at = offset + start
+  let k = 0
+  for (let i = source.indexOf(needle); i !== -1 && i < at; i = source.indexOf(needle, i + needle.length)) k++
+  const view = editor.markdown.crepe.editor.ctx.get(editorViewCtx)
+  const match = proseMatches(view.state, new ProseQuery({ search: needle, caseSensitive: true, literal: true }), k + 1)[k]
+  if (!match) return false
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, match.from, match.to)).setMeta(revealKey, match))
+  if (focus) view.focus()
+  // ProseMirror scrolls to its selection only with the focus: the page scrolls itself (a hidden tab keeps its place).
+  const rect = activeId === tab.id ? proseRectOf(view, match.from) : null
+  if (rect) window.scrollBy({ top: (rect.top + rect.bottom) / 2 - window.innerHeight / 2 })
   return true
 }
 
@@ -462,6 +527,14 @@ const bridge = {
     return serial(() => {
       const tab = tabs.get(tabId)
       return tab ? scrollToHeading(tab, index) : false
+    })
+  },
+
+  /// Selects a search match (1-based line, UTF-16 columns in it) and scrolls it into view; see revealMatch above.
+  revealMatch(tabId: string, line: number, from: number, to: number, focus: boolean): Promise<boolean> {
+    return serial(() => {
+      const tab = tabs.get(tabId)
+      return tab ? revealMatch(tab, line, from, to, focus) : false
     })
   },
 }

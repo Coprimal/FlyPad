@@ -325,6 +325,18 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         return result as? Bool == true
     }
 
+    /// Selects a search match in the tab (1-based `line`, UTF-16 columns `from`..<`to` in it) and scrolls it into view.
+    /// The web view and the editor take the keyboard only when `focus`. False when the tab has no live editor, or a
+    /// WYSIWYG tab's rendered text has no such occurrence (nothing changes then).
+    func revealMatch(id: UUID, line: Int, from: Int, to: Int, focus: Bool) async -> Bool {
+        guard let webView else { return false }
+        if focus { webView.window?.makeFirstResponder(webView) }
+        let result = try? await call(
+            "revealMatch", "return await flypad.revealMatch(tabId, line, from, to, focus)",
+            ["tabId": id.uuidString, "line": line, "from": from, "to": to, "focus": focus])
+        return result as? Bool == true
+    }
+
     /// Gives the web view the keyboard and puts the caret in the active editor.
     func focus() async {
         guard let webView else { return }

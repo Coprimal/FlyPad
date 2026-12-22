@@ -152,6 +152,65 @@ const cases = [
     },
   },
   {
+    name: 'revealMatch selects the exact range in a code tab and the k-th occurrence in WYSIWYG, without the focus',
+    async run(page) {
+      const editorFocused = () => page.evaluate(() => document.activeElement?.closest('.cm-editor, .ProseMirror') != null)
+      const selected = () =>
+        page.evaluate(async () => {
+          // CodeMirror scrolls on its next measure (an animation frame).
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          const selection = window.getSelection()
+          const rect = selection?.rangeCount ? selection.getRangeAt(0).getBoundingClientRect() : null
+          // The selection's middle, from the viewport's centre, in viewport heights.
+          const offCentre = rect ? Math.abs((rect.top + rect.bottom) / 2 - window.innerHeight / 2) / window.innerHeight : 1
+          return { text: selection?.toString(), node: selection?.anchorNode?.textContent, offCentre }
+        })
+      // Without the focus no editor draws its selection: the match is drawn as the find widget's current one.
+      const revealed = (tabId) =>
+        page.evaluate((id) => {
+          const marks = [...document.querySelectorAll(`[data-tab-id="${id}"] .flypad-find-current`)]
+          const background = marks[0] ? getComputedStyle(marks[0]).backgroundColor : null
+          return { text: marks.map((mark) => mark.textContent).join('|'), visible: background != null && !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(background) }
+        }, tabId)
+      await page.setViewportSize({ width: 800, height: 400 })
+      const filler = (n) => Array.from({ length: n }, (_, i) => `filler ${i}`)
+      await open(page, 'c', codeTab([...filler(200), 'beta gamma delta', ...filler(200), ''].join('\n'), 'a.txt'))
+      assert(await page.evaluate(() => window.flypad.revealMatch('c', 201, 5, 10, false)), 'code reveal')
+      assert(!(await editorFocused()), 'focus=false focused the code editor')
+      let shown = await revealed('c')
+      assert(shown.text === 'gamma' && shown.visible, `code reveal not drawn: ${JSON.stringify(shown)}`)
+      await page.evaluate(() => window.flypad.focus())
+      let got = await selected()
+      assert(got.text === 'gamma' && got.offCentre < 0.2, `code selection: ${JSON.stringify(got)}`)
+      // Out-of-range columns are clamped to the line.
+      assert(await page.evaluate(() => window.flypad.revealMatch('c', 201, 11, 99, true)), 'clamped reveal')
+      got = await selected()
+      assert(got.text === 'delta', `clamped selection: ${JSON.stringify(got)}`)
+      // Revealed while the editor has the focus, it is drawn too; the next selection change clears it.
+      shown = await revealed('c')
+      assert(shown.text === 'delta', `focused code reveal not drawn: ${JSON.stringify(shown)}`)
+      await page.keyboard.press('ArrowRight')
+      shown = await revealed('c')
+      assert(shown.text === '', `code reveal not cleared: ${JSON.stringify(shown)}`)
+
+      // The third "needle" of the Markdown is the second plain one after "and " in the rendered text.
+      const paragraphs = filler(80).join('\n\n')
+      await open(page, 'm', markdownTab(`a needle\n\n${paragraphs}\n\nthe **needle** and needle\n\n${paragraphs}\n`))
+      assert(await page.evaluate(() => window.flypad.revealMatch('m', 163, 19, 25, false)), 'wysiwyg reveal')
+      assert(!(await editorFocused()), 'focus=false focused the WYSIWYG editor')
+      shown = await revealed('m')
+      assert(shown.text === 'needle' && shown.visible, `wysiwyg reveal not drawn: ${JSON.stringify(shown)}`)
+      await page.evaluate(() => window.flypad.focus())
+      got = await selected()
+      assert(got.text === 'needle' && got.node === ' and needle' && got.offCentre < 0.2, `wysiwyg selection: ${JSON.stringify(got)}`)
+      // A match over markup is not in the rendered text: false, and the selection stays.
+      assert(!(await page.evaluate(() => window.flypad.revealMatch('m', 163, 4, 14, true))), 'a match over ** must fail')
+      got = await selected()
+      assert(got.text === 'needle' && got.node === ' and needle', `selection changed: ${JSON.stringify(got)}`)
+      assert(!(await page.evaluate(() => document.querySelector('[data-tab-id="m"] .cm-editor'))), 'switched to Source')
+    },
+  },
+  {
     name: 'loads editor.html and mounts Crepe',
     async run(page) {
       await open(page, 't', markdownTab(''))

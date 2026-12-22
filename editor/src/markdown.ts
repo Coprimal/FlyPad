@@ -7,6 +7,7 @@ import { remarkStringifyOptionsCtx, transactionOriginMeta } from '@milkdown/kit/
 import type { Ctx } from '@milkdown/kit/ctx'
 import { InputRule } from '@milkdown/kit/prose/inputrules'
 import { Plugin, PluginKey, TextSelection, type Transaction } from '@milkdown/kit/prose/state'
+import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 import { uploadConfig } from '@milkdown/kit/plugin/upload'
 import { hrSchema, insertHrInputRule, paragraphSchema, remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark'
 import { $inputRule, $prose } from '@milkdown/kit/utils'
@@ -20,7 +21,7 @@ import { listItem } from '@milkdown/crepe/feature/list-item'
 import { placeholder } from '@milkdown/crepe/feature/placeholder'
 import { table } from '@milkdown/crepe/feature/table'
 import { blockWrap } from './block-wrap'
-import { codeTheme, findHighlight, findHooks } from './code'
+import { codeTheme, findHighlight, findHooks, type FindRange } from './code'
 
 /// Origin (transactionOriginMeta) of every change FlyPad makes itself, e.g.
 /// `editor.action(setMarkdown(text, { origin: FLYPAD_ORIGIN }))`. Such changes never count as edits.
@@ -177,6 +178,40 @@ const findWatch = $prose(
     }),
 )
 
+/// Sets (or clears, null) the revealed range of a WYSIWYG tab: `tr.setMeta(revealKey, range)` (main.ts revealMatch).
+export const revealKey = new PluginKey<DecorationSet>('flypad-reveal')
+
+/// A search match revealed without the focus, drawn as the find widget's current match: ProseMirror draws no selection
+/// without the focus. Cleared by the next change of text or selection, or when the editor takes the focus. (Not inside a
+/// code block: its CodeMirror draws its own text.)
+const reveal = $prose(
+  () =>
+    new Plugin<DecorationSet>({
+      key: revealKey,
+      state: {
+        init: () => DecorationSet.empty,
+        apply(tr, value) {
+          const range = tr.getMeta(revealKey) as FindRange | null | undefined
+          if (range !== undefined) {
+            return range && range.to > range.from
+              ? DecorationSet.create(tr.doc, [Decoration.inline(range.from, range.to, { class: 'flypad-find-match flypad-find-current' })])
+              : DecorationSet.empty
+          }
+          return tr.docChanged || tr.selectionSet ? DecorationSet.empty : value
+        },
+      },
+      props: {
+        decorations: (state) => revealKey.getState(state),
+        handleDOMEvents: {
+          focus(view) {
+            if (revealKey.getState(view.state) !== DecorationSet.empty) view.dispatch(view.state.tr.setMeta(revealKey, null))
+            return false
+          },
+        },
+      },
+    }),
+)
+
 /// `---`, `___ ` or `*** ` typed at the start of a paragraph: Milkdown's rule leaves only the rule, so the
 /// next line had to be made by hand. This one puts a paragraph after the rule (with the text that
 /// followed the cursor) and the cursor at its start.
@@ -212,7 +247,7 @@ export async function createMarkdownEditor(
   // preserveSource: getMarkdown() keeps the text (and line breaks) of every block the user did not
   // change, so a first edit no longer renumbers lists, rewrites `---` or re-pads tables.
   const crepe = new CrepeBuilder({ root, defaultValue: markdown, preserveSource: true })
-  crepe.editor.config(markdownStyleConfig(detectMarkdownStyle(markdown))).config(noUploads).use(plugin).use(hrWithParagraph).use(findSearch).use(findWatch)
+  crepe.editor.config(markdownStyleConfig(detectMarkdownStyle(markdown))).config(noUploads).use(plugin).use(hrWithParagraph).use(findSearch).use(findWatch).use(reveal)
   crepe
     .addFeature(cursor)
     .addFeature(listItem)

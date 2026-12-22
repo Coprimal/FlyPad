@@ -8,7 +8,7 @@ import { bracketMatching, defaultHighlightStyle, LanguageDescription, syntaxHigh
 import { languages } from '@codemirror/language-data'
 import { search, searchKeymap } from '@codemirror/search'
 import { oneDark } from '@codemirror/theme-one-dark'
-import { Annotation, Compartment, EditorState, type Extension, RangeSetBuilder, StateEffect, type StateCommand, Text, Transaction } from '@codemirror/state'
+import { Annotation, Compartment, EditorState, type Extension, RangeSetBuilder, StateEffect, type StateCommand, StateField, Text, Transaction } from '@codemirror/state'
 import { type Command, Decoration, type DecorationSet, EditorView, gutters, keymap, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 
 /// Marks every change FlyPad makes itself (opening, replacing, reconfiguring). Never an edit.
@@ -70,6 +70,33 @@ export const findHighlight = ViewPlugin.fromClass(
   { decorations: (plugin) => plugin.decorations },
 )
 
+/// Sets (or clears, null) the revealed range of a code tab (main.ts revealMatch).
+export const setReveal = StateEffect.define<FindRange | null>()
+
+/// A search match revealed without the focus, drawn as the find widget's current match: CodeMirror draws no selection
+/// without the focus. Cleared by the next change of text or selection, or when the editor takes the focus.
+const revealHighlight = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setReveal)) {
+        const range = effect.value
+        return range && range.to > range.from ? Decoration.set([findCurrent.range(range.from, range.to)]) : Decoration.none
+      }
+    }
+    return tr.docChanged || tr.selection ? Decoration.none : value
+  },
+  provide: (field) => [
+    EditorView.decorations.from(field),
+    // At the focus event itself (focusChangeEffect comes later and would clear a range revealed in between).
+    EditorView.domEventHandlers({
+      focus(_event, view) {
+        if (view.state.field(field).size > 0) view.dispatch({ effects: setReveal.of(null) })
+      },
+    }),
+  ],
+})
+
 export type CodeMode = 'code' | 'source'
 
 export interface CodeEditorOptions {
@@ -103,7 +130,7 @@ const themeCompartment = new Compartment()
 export const codeTheme = (dark: boolean): Extension => (dark ? oneDark : [])
 
 /// The line break the text uses most (ties prefer "\n"); null when it has none.
-function detectLineBreak(text: string): string | null {
+export function detectLineBreak(text: string): string | null {
   const crlf = text.match(/\r\n/g)?.length ?? 0
   const lf = (text.match(/\n/g)?.length ?? 0) - crlf
   const cr = (text.match(/\r/g)?.length ?? 0) - crlf
@@ -151,6 +178,7 @@ export function createCodeEditor(parent: HTMLElement, options: CodeEditorOptions
     keymap.of([...editKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
     search(),
     findHighlight,
+    revealHighlight,
     wrapCompartment.of(wrap),
     languageCompartment.of(language),
     themeCompartment.of(theme),
