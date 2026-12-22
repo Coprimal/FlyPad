@@ -2,6 +2,7 @@
 // (mirror of App/Core/SearchGlob.swift). Paths are relative to the searched root, with "/" separators and no leading "/".
 // Matching ignores case on Windows (as Git for Windows does with its core.ignorecase=true) and is case-sensitive elsewhere,
 // as git is there.
+using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -40,9 +41,22 @@ public sealed class SearchGlob
 
     /// <summary>
     /// True when a pattern matches <paramref name="path"/> or a folder above it. Throws
-    /// <see cref="RegexMatchTimeoutException"/> past <see cref="TextSearch.RegexLineTimeout"/>.
+    /// <see cref="RegexMatchTimeoutException"/> once the path's checks together run past
+    /// <see cref="TextSearch.RegexLineTimeout"/> from <paramref name="started"/> (a <see cref="Stopwatch"/> timestamp; now
+    /// when null), and <see cref="OperationCanceledException"/> once <paramref name="cancellation"/> is cancelled (both
+    /// checked between patterns).
     /// </summary>
-    public bool Matches(string path) => _regexes.Any(regex => regex?.IsMatch(path) == true);
+    public bool Matches(string path, long? started = null, CancellationToken cancellation = default)
+    {
+        var since = started ?? Stopwatch.GetTimestamp();
+        foreach (var regex in _regexes)
+        {
+            if (regex is null) continue;
+            GlobRegex.CheckBudget(regex, path, since, cancellation);
+            if (regex.IsMatch(path)) return true;
+        }
+        return false;
+    }
 
     /// <summary>The field's patterns: split at commas outside <c>{...}</c> and <c>[...]</c>.</summary>
     private static List<string> SplitOutsideBraces(string field)
@@ -81,6 +95,13 @@ public sealed class GitIgnore
 {
     private sealed record Rule(Regex Regex, bool Negated, bool DirectoryOnly);
 
+    /// <summary>
+    /// A .gitignore (from an opened, untrusted folder) keeps at most this many rules, its first ones; the lines after them
+    /// are ignored. Every path is matched against each rule in scope, so a file of millions of rules would slow the walk to a
+    /// crawl (the per-path time limit then stops it) and hold millions of regexes.
+    /// </summary>
+    public const int MaxRules = 10_000;
+
     private readonly Rule[] _rules;
 
     /// <summary>The rules of the .gitignore in <paramref name="base"/> (relative to the root, "" for the root) holding <paramref name="contents"/>.</summary>
@@ -88,7 +109,7 @@ public sealed class GitIgnore
     {
         Base = @base;
         // Lines split at LF only, a trailing CR dropped (ParseRule), as git does.
-        _rules = [.. contents.Split('\n').Select(ParseRule).OfType<Rule>()];
+        _rules = [.. contents.Split('\n').Select(ParseRule).OfType<Rule>().Take(MaxRules)];
     }
 
     /// <summary>The file's folder relative to the root ("" for the root).</summary>
@@ -98,10 +119,14 @@ public sealed class GitIgnore
     /// True when the rule that matches <paramref name="path"/> last says ignored, false when it re-includes it, null when no
     /// rule of this file matches (or <paramref name="path"/> is not under <see cref="Base"/>). Only the path itself is
     /// matched: the walker never enters an ignored folder, so nothing under it can be re-included. Throws
-    /// <see cref="RegexMatchTimeoutException"/> past <see cref="TextSearch.RegexLineTimeout"/>.
+    /// <see cref="RegexMatchTimeoutException"/> once the path's checks together run past
+    /// <see cref="TextSearch.RegexLineTimeout"/> from <paramref name="started"/> (a <see cref="Stopwatch"/> timestamp; now
+    /// when null), and <see cref="OperationCanceledException"/> once <paramref name="cancellation"/> is cancelled (both
+    /// checked between rules).
     /// </summary>
-    public bool? Match(string path, bool isDirectory)
+    public bool? Match(string path, bool isDirectory, long? started = null, CancellationToken cancellation = default)
     {
+        var since = started ?? Stopwatch.GetTimestamp();
         string local;
         if (Base.Length == 0)
         {
@@ -115,19 +140,23 @@ public sealed class GitIgnore
         for (var i = _rules.Length - 1; i >= 0; i--)
         {
             var rule = _rules[i];
-            if ((isDirectory || !rule.DirectoryOnly) && rule.Regex.IsMatch(local)) return !rule.Negated;
+            if (!isDirectory && rule.DirectoryOnly) continue;
+            GlobRegex.CheckBudget(rule.Regex, local, since, cancellation);
+            if (rule.Regex.IsMatch(local)) return !rule.Negated;
         }
         return null;
     }
 
     /// <summary>
     /// True when the .gitignore files in scope (parent to child) ignore <paramref name="path"/>: the deepest file with a
-    /// matching rule decides. Throws like <see cref="Match"/>.
+    /// matching rule decides. Throws like <see cref="Match"/>, with one time limit for all the files' rules together.
     /// </summary>
-    public static bool IsIgnored(string path, bool isDirectory, IReadOnlyList<GitIgnore> stack)
+    public static bool IsIgnored(string path, bool isDirectory, IReadOnlyList<GitIgnore> stack, long? started = null,
+        CancellationToken cancellation = default)
     {
+        var since = started ?? Stopwatch.GetTimestamp();
         for (var i = stack.Count - 1; i >= 0; i--)
-            if (stack[i].Match(path, isDirectory) is { } ignored) return ignored;
+            if (stack[i].Match(path, isDirectory, since, cancellation) is { } ignored) return ignored;
         return false;
     }
 
@@ -185,6 +214,19 @@ public static class GlobRegex
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Before one more regex runs on <paramref name="path"/>: throws <see cref="OperationCanceledException"/> once
+    /// <paramref name="cancellation"/> is cancelled, and <see cref="RegexMatchTimeoutException"/> once
+    /// <see cref="TextSearch.RegexLineTimeout"/> has passed since <paramref name="started"/>. .NET's time limit is per
+    /// match: this one covers all the globs and .gitignore rules a path is checked against.
+    /// </summary>
+    internal static void CheckBudget(Regex regex, string path, long started, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (Stopwatch.GetElapsedTime(started) >= TextSearch.RegexLineTimeout)
+            throw new RegexMatchTimeoutException(path, regex.ToString(), TextSearch.RegexLineTimeout);
     }
 
     public static string Translate(string glob, bool braces)

@@ -31,8 +31,8 @@ public static class TextSearch
     public const int MaxLineLength = 10_000;
 
     /// <summary>
-    /// A regex that runs longer than this on one line stops the run with <see cref="Failure.RegexTimeout"/>; a glob or
-    /// .gitignore regex that runs longer than this on one path with <see cref="Failure.PatternTimeout"/>.
+    /// A regex that runs longer than this on one line stops the run with <see cref="Failure.RegexTimeout"/>; the globs and
+    /// .gitignore rules that together run longer than this on one path with <see cref="Failure.PatternTimeout"/>.
     /// </summary>
     public static readonly TimeSpan RegexLineTimeout = TimeSpan.FromMilliseconds(250);
 
@@ -54,7 +54,7 @@ public static class TextSearch
         /// <summary>The query's regex ran past <see cref="RegexLineTimeout"/> on one line.</summary>
         RegexTimeout,
 
-        /// <summary>A file pattern (include / exclude) or a .gitignore rule ran past <see cref="RegexLineTimeout"/> on one path.</summary>
+        /// <summary>The file patterns (include / exclude) and .gitignore rules ran past <see cref="RegexLineTimeout"/> on one path, all together.</summary>
         PatternTimeout,
     }
 
@@ -164,7 +164,7 @@ public static class TextSearch
     /// calling thread): the first one at once, then at most every 100 ms or 20 files. Stops at
     /// <see cref="Options.MaxMatches"/> or on a regex or pattern timeout (<see cref="Summary.Failure"/>; the file being
     /// searched is dropped) after reporting what it found, or once <paramref name="cancellation"/> is cancelled (checked per
-    /// entry, per file and per line; nothing more is reported).
+    /// entry, per file, per line and between a path's .gitignore rules and globs; nothing more is reported).
     /// </summary>
     public static Summary Search(string root, Matcher matcher, Options options, CancellationToken cancellation,
         Action<IReadOnlyList<FileResult>> onBatch)
@@ -246,18 +246,25 @@ public static class TextSearch
                 // A match found earlier is not held back while many files without one are walked.
                 if (pending.Count > 0 && Stopwatch.GetElapsedTime(lastFlush) >= BatchInterval) Flush();
                 var relative = relativePath.Length == 0 ? entry.Name : relativePath + "/" + entry.Name;
+                // One time limit for all the path's checks: its .gitignore rules and the include and exclude globs.
+                var started = Stopwatch.GetTimestamp();
                 try
                 {
                     if (options.UseIgnore && (IgnoredNames.Contains(entry.Name)
-                        || GitIgnore.IsIgnored(relative, entry.IsDirectory, ignores))) continue;
-                    if (options.Exclude.Matches(relative)) continue;
+                        || GitIgnore.IsIgnored(relative, entry.IsDirectory, ignores, started, cancellation))) continue;
+                    if (options.Exclude.Matches(relative, started, cancellation)) continue;
                     if (entry.IsDirectory) Walk(path, relative, ignores);
-                    else if (options.Include.IsEmpty || options.Include.Matches(relative)) SearchFile(path, relative, size);
+                    else if (options.Include.IsEmpty || options.Include.Matches(relative, started, cancellation)) SearchFile(path, relative, size);
                 }
                 catch (RegexMatchTimeoutException)
                 {
                     failure = Failure.PatternTimeout;
                     stopped = true;
+                    return;
+                }
+                catch (OperationCanceledException)
+                {
+                    cancelled = stopped = true;
                     return;
                 }
             }
@@ -348,7 +355,8 @@ public static class TextSearch
         try
         {
             var info = new FileInfo(Path.Join(folder, ".gitignore"));
-            if (!info.Exists || info.LinkTarget is not null || info.Length <= 0 || info.Length > MaxFileSize) return null;
+            // The link check first: it reads the link itself, never its target (see Listing).
+            if (info.LinkTarget is not null || !info.Exists || info.Length <= 0 || info.Length > MaxFileSize) return null;
             return ReadCapped(info.FullName, info.Length) is { } data ? TextFile.Decode(data) : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -386,8 +394,8 @@ public static class TextSearch
 
     /// <summary>
     /// <paramref name="folder"/>'s folders and files in the tree's order, with each file's size. A symlink to a file counts
-    /// as that file (with its target's size); symlinked folders (and junctions) and broken links are left out. Empty when
-    /// the folder cannot be listed.
+    /// as that file (with its target's size); symlinked folders (and junctions) and broken links are left out. On Windows
+    /// every link is left out. Empty when the folder cannot be listed.
     /// </summary>
     private static List<(FileTree.Entry Entry, string Path, long Size)> Listing(string folder)
     {
@@ -407,8 +415,10 @@ public static class TextSearch
             {
                 if (info.LinkTarget is not null)
                 {
-                    if (Directory.Exists(info.FullName) || info.ResolveLinkTarget(returnFinalTarget: true) is not { } target
-                        || !File.Exists(target.FullName)) continue;
+                    // On Windows a link is never followed: when its target, or a symlinked folder on its path, is a
+                    // "\\server\share" path, touching it makes the OS connect to that server and send the user's NTLM hash.
+                    if (OperatingSystem.IsWindows() || Directory.Exists(info.FullName)
+                        || info.ResolveLinkTarget(returnFinalTarget: true) is not { } target || !File.Exists(target.FullName)) continue;
                     entries.Add((new FileTree.Entry(info.Name, false), info.FullName, new FileInfo(target.FullName).Length));
                 }
                 else if (info is FileInfo file)

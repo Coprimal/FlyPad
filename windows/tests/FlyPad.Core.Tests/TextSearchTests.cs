@@ -142,6 +142,36 @@ public sealed class TextSearchTests : IDisposable
         Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(5));
     }
 
+    [Fact]
+    public void ManySlowGitIgnoreRulesShareOneTimeLimitPerPath()
+    {
+        // Each rule takes a few ms on the name, far under the per-match limit; 2,000 of them take seconds together.
+        Write(".gitignore", string.Concat(Enumerable.Repeat("*a*a*b\n", 2_000)));
+        Write(new string('a', 100), "needle");
+        var started = Stopwatch.GetTimestamp();
+
+        var (summary, _) = Run(new TextSearch.Options(), new TextSearch.Matcher("needle", false, false, false));
+
+        Assert.Equal(TextSearch.Failure.PatternTimeout, summary.Failure);
+        Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public void ALinkToAFileIsSearchedThroughEveryHopExceptOnWindows()
+    {
+        Write("target.txt", "needle");
+        // No symlink here (Windows without the privilege): nothing to test.
+        if (!TryLink(Path.Combine(_root, "hop1.txt"), Path.Combine(_root, "target.txt"), directory: false)) return;
+        TryLink(Path.Combine(_root, "hop2.txt"), "hop1.txt", directory: false);
+        TryLink(Path.Combine(_root, "broken.txt"), "missing.txt", directory: false);
+
+        var (_, results) = Run(new TextSearch.Options(), new TextSearch.Matcher("needle", false, false, false));
+
+        // On Windows no link is followed (a UNC target, or a symlinked folder on its path, would leak the NTLM hash).
+        string[] expected = OperatingSystem.IsWindows() ? ["target.txt"] : ["hop1.txt", "hop2.txt", "target.txt"];
+        Assert.Equal(expected, results.Select(file => file.RelativePath));
+    }
+
     private static List<(int, int)> Columns(TextSearch.Matcher matcher, string line) =>
         [.. matcher.Matches(line, 1).Select(match => (match.From, match.To))];
 
