@@ -8,12 +8,17 @@ each version has a section here and one with the same `## [X.Y.Z] - YYYY-MM-DD` 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
 ### Added
 - Open Folder (Ctrl+Shift+O): a whole folder opens in an Explorer sidebar on the left, as in VS Code. Ctrl+Shift+E (or the button at the left of the tab row) shows or hides the sidebar; the sidebar takes its width from the editor, the panel keeps its size, and its divider can be dragged.
 - Preview tabs: a single click on a file opens it in an italic preview tab that the next single click replaces. A double click, the first edit, pinning, Save As, a rename or a move keeps it.
 - File operations in the sidebar: New File, New Folder, rename (F2), Delete (to the Recycle Bin), drag-and-drop move, Copy, Cut and Paste, Copy Path, Copy Relative Path and Reveal in File Explorer. Enter opens the selected file, typing filters the tree, and it refreshes when files change on disk.
 - Colored file-type icons in the sidebar, from the Material Icon Theme.
 - Search in the open folder (Ctrl+Shift+F), as in VS Code: Match Case, Whole Word and regular expressions, files to include and exclude, and "Use Exclude Settings and Ignore Files" (.gitignore files, node_modules and version-control folders such as .git). Results are grouped by file and update as you type; a click opens the file as a preview at the match, a double click or Enter keeps the tab.
+
+### Fixed
+- Typing `---` in the editor now leaves the cursor on a new line below the horizontal rule.
 
 ## [0.3.2] - 2026-12-21
 
