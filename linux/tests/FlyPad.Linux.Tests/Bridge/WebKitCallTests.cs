@@ -74,6 +74,19 @@ public class WebKitCallTests
     }
 
     [Fact]
+    public async Task ScrollPositionsGoBackToTheNextPageUnchanged()
+    {
+        const string positions = """{"3F2504E0-4F89-41D3-9A0C-0305E82C3301":335.92,"b":9006}""";
+        var (bridge, sent) = Bridge(positions);
+
+        await bridge.RestoreScrollAsync(await bridge.ScrollPositionsAsync());
+
+        using var argument = JsonDocument.Parse(sent[1].Argument);
+        Assert.Equal("restoreScroll", sent[1].Name);
+        Assert.Equal(positions, argument.RootElement.GetProperty("args")[0].GetRawText());
+    }
+
+    [Fact]
     public async Task PageErrorFaultsTheCall()
     {
         EditorBridge? bridge = null;
@@ -138,6 +151,8 @@ public class WebKitCallTests
     [InlineData("headings")]
     [InlineData("scrollToHeading")]
     [InlineData("revealMatch")]
+    [InlineData("scrollPositions")]
+    [InlineData("restoreScroll")]
     public void EveryDocumentedFunctionIsAllowed(string name) => Assert.True(WebKitCall.IsAllowed(name, debug: false));
 
     [Fact]

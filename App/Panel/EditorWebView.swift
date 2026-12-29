@@ -124,6 +124,8 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var isNewWebView = false
     /// Tabs opened in the page, least recently used first.
     private var liveTabs: [String] = []
+    /// The tabs' scroll positions in the page released last, for the next page (`restoreScroll`).
+    private var savedScroll: [String: Any] = [:]
     private var idleRelease: DispatchWorkItem?
     /// The theme last sent to the page (`setTheme`); a page load always sends it again.
     private var pageTheme: EditorTheme?
@@ -188,8 +190,10 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         Task { [weak self] in
             guard let self else { return }
             for edit in await self.flush() { self.onChanged?(edit) }
+            let scroll = try? await self.call("scrollPositions", "return flypad.scrollPositions()", [:])
             // A show while the flush ran keeps the web view.
             guard generation == self.releaseGeneration else { return }
+            self.savedScroll = scroll as? [String: Any] ?? [:]
             self.destroyWebView()
         }
     }
@@ -452,8 +456,13 @@ final class EditorHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         let reopen = liveTabs
         liveTabs = []
         let theme = theme
+        let scroll = savedScroll
+        savedScroll = [:]
         Task { [weak self] in
-            // Before the first `open`: the page starts light.
+            // Before the first `open`: tabs open where they were scrolled to, and the page starts light.
+            if !scroll.isEmpty {
+                _ = try? await self?.call("restoreScroll", "flypad.restoreScroll(positions)", ["positions": scroll])
+            }
             await self?.setTheme(theme)
             guard let self, self.isPageLoaded else { return }
             self.onPageLoaded?(reopen)

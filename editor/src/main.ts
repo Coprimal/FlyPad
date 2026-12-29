@@ -73,7 +73,8 @@ interface Tab {
   timer: ReturnType<typeof setTimeout> | null
   container: HTMLElement
   editor: Editor | null
-  scrollY: number
+  /// Where the tab was when it was last hidden (`scrollOf`).
+  scroll: number
 }
 
 interface Message {
@@ -101,6 +102,8 @@ const root = document.getElementById('editor')!
 /// Live tabs, least recently used first (re-inserting a tab moves it to the end). The active tab is last.
 const tabs = new Map<string, Tab>()
 let activeId: string | null = null
+/// Scroll positions of tabs whose editor is gone (evicted, or released with the page: `restoreScroll`), for their next `open`.
+const savedScroll = new Map<string, number>()
 /// The page's theme (`setTheme`); new editors read it, live ones are switched by `setTheme`.
 let dark = document.documentElement.classList.contains('dark')
 
@@ -203,6 +206,7 @@ async function destroyTab(tab: Tab, send: boolean) {
   clearTimer(tab)
   tabs.delete(tab.id)
   const wasActive = activeId === tab.id
+  savedScroll.set(tab.id, scrollOf(tab))
   if (wasActive) activeId = null
   const editor = tab.editor
   tab.editor = null
@@ -211,10 +215,39 @@ async function destroyTab(tab: Tab, send: boolean) {
   tab.container.remove()
 }
 
+/// The tab's scroll position: read from what scrolls while it is shown, else the one `show` kept when it was hidden.
+/// WYSIWYG: the page's offset in pixels. Code and Source, which scroll in CodeMirror: lines above the top (with the
+/// fraction of a cut line), as CodeMirror only guesses the height of lines it has not drawn yet.
+function scrollOf(tab: Tab): number {
+  if (activeId !== tab.id || !tab.editor) return tab.scroll
+  if (tab.editor.type === 'crepe') return window.scrollY
+  const view = tab.editor.code.view
+  const top = view.scrollDOM.scrollTop - view.documentPadding.top
+  if (top <= 0) return 0
+  const block = view.lineBlockAtHeight(top)
+  return view.state.doc.lineAt(block.from).number - 1 + Math.min((top - block.top) / block.height, 0.999)
+}
+
+function scrollBack(tab: Tab) {
+  const view = tab.editor?.type === 'code' ? tab.editor.code.view : null
+  window.scrollTo(0, view ? 0 : tab.scroll)
+  if (!view || tab.scroll <= 0) return
+  const left = view.scrollDOM.scrollLeft
+  const { doc } = view.state
+  const pos = doc.line(Math.min(Math.floor(tab.scroll) + 1, doc.lines)).from
+  view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start' }) })
+  // Finding a block by height makes CodeMirror scroll and measure now, so the line's real height is known (else it
+  // would scroll on the next frame, over the position set here).
+  view.lineBlockAtHeight(0)
+  const block = view.lineBlockAt(pos)
+  view.scrollDOM.scrollTop = view.documentPadding.top + block.top + (tab.scroll % 1) * block.height
+  view.scrollDOM.scrollLeft = left
+}
+
 function show(tab: Tab) {
   const previous = activeId == null ? undefined : tabs.get(activeId)
   if (previous && previous !== tab) {
-    previous.scrollY = window.scrollY
+    previous.scroll = scrollOf(previous)
     previous.container.hidden = true
   }
   activeId = tab.id
@@ -222,7 +255,8 @@ function show(tab: Tab) {
   // Most recently used last.
   tabs.delete(tab.id)
   tabs.set(tab.id, tab)
-  window.scrollTo(0, tab.scrollY)
+  // A tab that is already shown (the panel reopened) stays where it is: its `scroll` is from its last switch.
+  if (previous !== tab) scrollBack(tab)
   find.activeChanged()
 }
 
@@ -402,8 +436,9 @@ const bridge = {
         timer: null,
         container,
         editor: null,
-        scrollY: 0,
+        scroll: savedScroll.get(tabId) ?? 0,
       }
+      savedScroll.delete(tabId)
       tabs.set(tabId, tab)
       try {
         tab.editor = await createEditor(tab, options.text)
@@ -504,7 +539,18 @@ const bridge = {
     return serial(async () => {
       const tab = tabs.get(tabId)
       if (tab) await destroyTab(tab, false)
+      savedScroll.delete(tabId)
     })
+  },
+
+  /// Every tab's scroll position, for `restoreScroll` in the next page (the host releases a hidden page after a while).
+  scrollPositions(): Record<string, number> {
+    return Object.fromEntries([...savedScroll, ...[...tabs.values()].map((tab) => [tab.id, scrollOf(tab)] as const)])
+  },
+
+  /// Called on a new page before the first `open`: tabs open at these positions.
+  restoreScroll(positions: Record<string, number>) {
+    for (const [tabId, y] of Object.entries(positions)) savedScroll.set(tabId, y)
   },
 
   focus(): Promise<void> {

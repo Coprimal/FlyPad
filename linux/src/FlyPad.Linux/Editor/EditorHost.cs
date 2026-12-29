@@ -37,6 +37,8 @@ internal sealed class EditorHost
     private readonly int _uiThread = Environment.CurrentManagedThreadId;
     /// <summary>Tabs opened in the page, least recently used first. Kept across a crash reload.</summary>
     private readonly List<string> _liveTabs = [];
+    /// <summary>The tabs' scroll positions in the page released last, for the next page.</summary>
+    private Dictionary<string, double> _savedScroll = [];
     private WebKit.NetworkSession? _session;
     private WebKit.UserContentManager? _content;
     private IDisposable? _idleTimer;
@@ -107,10 +109,12 @@ internal sealed class EditorHost
         _releasing = true;
         try
         {
+            var scroll = await TryAsync("scrollPositions", () => Bridge.ScrollPositionsAsync(), []);
             var edits = await FlushAsync();
             // Shown again while the flush ran: keep the view.
             if (_shown || View is null) return;
             if (edits.Count > 0) Flushed?.Invoke(edits);
+            _savedScroll = scroll;
             Destroy();
         }
         finally
@@ -297,6 +301,12 @@ internal sealed class EditorHost
         TryAsync("debugInsert", () => Bridge.DebugInsertAsync(tabId, text), false);
 #endif
 
+    private Task RestoreScrollAsync(Dictionary<string, double> positions) => TryAsync("restoreScroll", async () =>
+    {
+        await Bridge.RestoreScrollAsync(positions);
+        return true;
+    }, false);
+
     /// <summary>A live editor became the most recently used; the page evicts the least recently used beyond MAX_LIVE.</summary>
     private void Touch(string tabId)
     {
@@ -412,6 +422,9 @@ internal sealed class EditorHost
                 Log.Event("editor page loaded", ("ms", Environment.TickCount64 - _created));
                 List<string> reopen = [.. _liveTabs];
                 _liveTabs.Clear();
+                // Sent before any open that PageLoaded queues: the page takes calls in order.
+                if (_savedScroll.Count > 0) _ = RestoreScrollAsync(_savedScroll);
+                _savedScroll = [];
                 PageLoaded?.Invoke(reopen);
                 break;
         }

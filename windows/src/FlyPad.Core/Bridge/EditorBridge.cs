@@ -106,6 +106,12 @@ public sealed class EditorBridge(Action<string> postJson, TimeSpan timeout, bool
     /// <summary>Destroys a tab's editor and drops its unsent edit (flush first).</summary>
     public Task CloseAsync(string tabId) => CallAsync("close", tabId);
 
+    /// <summary>Every tab's scroll position, for <see cref="RestoreScrollAsync"/> in the next page.</summary>
+    public Task<Dictionary<string, double>> ScrollPositionsAsync() => CallAsync<Dictionary<string, double>>("scrollPositions");
+
+    /// <summary>On a new page, before the first open: tabs open at these positions.</summary>
+    public Task RestoreScrollAsync(Dictionary<string, double> positions) => CallAsync("restoreScroll", positions);
+
     public Task FocusAsync() => CallAsync("focus");
 
     /// <summary>The tab's Markdown headings in order; empty for code tabs.</summary>

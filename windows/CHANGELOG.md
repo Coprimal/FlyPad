@@ -8,6 +8,9 @@ each version has a section here and one with the same `## [X.Y.Z] - YYYY-MM-DD` 
 
 ## [Unreleased]
 
+### Fixed
+- Reopening the panel keeps the scroll position of the file you were reading. It used to go back to the top.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

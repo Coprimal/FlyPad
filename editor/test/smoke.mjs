@@ -105,9 +105,107 @@ async function findCount(page) {
   return page.locator('.flypad-find-count').textContent()
 }
 
+// Long documents that scroll: Markdown with code blocks (their editors load late) and wrapped code lines.
+const longMarkdown = Array.from({ length: 80 }, (_, i) => `## Part ${i}\n\n${'word '.repeat(60)}\n\n\`\`\`js\nconst a = ${i}\nconst b = ${i}\n\`\`\`\n`).join('\n')
+const longCode = Array.from({ length: 600 }, (_, i) => `line ${i} ${'word '.repeat(i % 7 === 0 ? 80 : 3)}`).join('\n')
+
+/// Scrolls the shown tab (the page, or a code tab's own scroller) and returns where it settled.
+async function scrollTab(page, y) {
+  await page.evaluate((top) => {
+    const code = document.querySelector('.flypad-tab:not([hidden]) > .cm-editor > .cm-scroller')
+    if (code) code.scrollTop = top
+    else window.scrollTo(0, top)
+  }, y)
+  return settledScroll(page)
+}
+
+/// The shown tab's scroll position and the text at the top of the page, once drawn and unchanged for 300 ms.
+async function settledScroll(page) {
+  const read = () =>
+    page.evaluate(() => {
+      const code = document.querySelector('.flypad-tab:not([hidden]) > .cm-editor > .cm-scroller')
+      const lines = [...document.querySelectorAll('.flypad-tab:not([hidden]) :is(.cm-line, .ProseMirror > :is(h2, p))')]
+      const top = lines.find((line) => line.getBoundingClientRect().bottom > 0)
+      return { y: code ? code.scrollTop : window.scrollY, top: top?.textContent.slice(0, 12), at: top?.getBoundingClientRect().top }
+    })
+  let last = await read()
+  for (let same = 0, i = 0; same < 3 && i < 50; i++) {
+    await page.waitForTimeout(100)
+    const next = await read()
+    same = next.top != null && JSON.stringify(next) === JSON.stringify(last) ? same + 1 : 0
+    last = next
+  }
+  return last
+}
+
+const sameScroll = (a, b) => a.top === b.top && Math.abs(a.at - b.at) <= 2
+
 const toggleKey = (letter) => (process.platform === 'darwin' ? `Meta+Alt+${letter}` : `Alt+${letter}`)
 
 const cases = [
+  {
+    name: 'activating the tab that is already shown (the panel reopens) keeps its scroll position, as a tab switch does',
+    async run(page) {
+      const at = {}
+      for (const [id, options] of [['m', markdownTab(longMarkdown)], ['c', codeTab(longCode, 'a.txt', { wrap: true })]]) {
+        await open(page, id, options)
+        at[id] = await scrollTab(page, 3000)
+        assert(at[id].y > 2500, `${id} did not scroll: ${at[id].y}`)
+        assert(await page.evaluate((i) => window.flypad.activate(i), id), 'not live')
+        await page.evaluate(() => window.flypad.focus())
+        const after = await settledScroll(page)
+        assert(sameScroll(at[id], after), `${id}: ${JSON.stringify([at[id], after])}`)
+      }
+      for (const id of ['m', 'c']) {
+        await page.evaluate((i) => window.flypad.activate(i), id)
+        const back = await settledScroll(page)
+        assert(sameScroll(at[id], back), `switched back to ${id}: ${JSON.stringify([at[id], back])}`)
+      }
+      // Without wrap, a code tab keeps its horizontal position too.
+      await open(page, 'n', codeTab(longCode, 'a.txt'))
+      await scrollTab(page, 3000)
+      const left = () => page.evaluate(() => document.querySelector('[data-tab-id="n"] .cm-scroller').scrollLeft)
+      await page.evaluate(() => (document.querySelector('[data-tab-id="n"] .cm-scroller').scrollLeft = 200))
+      at.n = await settledScroll(page)
+      await page.evaluate(() => window.flypad.activate('c').then(() => window.flypad.activate('n')))
+      const n = await settledScroll(page)
+      assert(sameScroll(at.n, n) && (await left()) === 200, `switched back to n: ${JSON.stringify([at.n, n, await left()])}`)
+    },
+  },
+  {
+    name: 'an evicted tab, and every tab after the page is recreated, reopens at its scroll position; a closed tab does not',
+    async run(page) {
+      const m = markdownTab(longMarkdown)
+      const c = codeTab(longCode, 'a.txt', { wrap: true })
+      const at = {}
+      await open(page, 'm', m)
+      at.m = await scrollTab(page, 9000)
+      await open(page, 'c', c)
+      at.c = await scrollTab(page, 7000)
+      const problems = []
+      const check = async (id, options, when) => {
+        await open(page, id, options)
+        await page.evaluate(() => window.flypad.focus())
+        const after = await settledScroll(page)
+        // A new WYSIWYG editor loads its code blocks late: about a line of drift.
+        const same = id === 'm' ? Math.abs(at.m.y - after.y) <= 40 : sameScroll(at.c, after)
+        if (at[id].y < 5000 || !same) problems.push(`${id} ${when}: ${JSON.stringify([at[id], after])}`)
+      }
+      for (const id of ['x', 'y', 'z']) await open(page, id, markdownTab('short'))
+      await check('m', m, 'evicted')
+      await check('c', c, 'evicted')
+      const saved = await page.evaluate(() => window.flypad.scrollPositions())
+      await page.reload()
+      await page.evaluate((positions) => window.flypad.restoreScroll(positions), saved)
+      await check('c', c, 'recreated')
+      await check('m', m, 'recreated')
+      await page.evaluate(() => window.flypad.close('m'))
+      await open(page, 'm', m)
+      const closed = await settledScroll(page)
+      if (closed.y !== 0) problems.push(`closed tab reopened at ${closed.y}`)
+      assert(problems.length === 0, problems.join('\n  '))
+    },
+  },
   {
     name: 'the language list stays inside the page (right-aligned, short, above the chip near the bottom)',
     async run(page) {
