@@ -4,6 +4,8 @@ All notable changes to FlyPad are listed here. `scripts/publish-release.sh` uses
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-29
+
 ### Fixed
 - Reopening the panel keeps the scroll position of the file you were reading, also after the panel was hidden for a long time. It used to go back to the top.
 
